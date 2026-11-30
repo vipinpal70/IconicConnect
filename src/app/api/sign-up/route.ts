@@ -10,6 +10,7 @@ import { logActivity } from '@/src/lib/activity-log'
 import { createUserWithProfile, EmailTakenError, LabNameTakenError, normalizeEmail } from '@/src/lib/auth/auth-service'
 import { validatePasswordStrength } from '@/src/lib/security/password'
 import { escapeHtml } from '@/src/lib/security/html'
+import { isLabFolderName } from '@/src/lib/security/storage-rules'
 import { sql } from 'drizzle-orm'
 
 
@@ -39,7 +40,13 @@ export async function POST(req: NextRequest) {
 
     // Lab name doubles as the storage folder (labName/fileName in R2) — two labs sharing one name would
     // share files. Reject a name that's already taken (case-insensitive, same fallback chain as the folder).
-    const folderName = body.labName || body.fullName || String(body.email)
+    const folderName = (body.labName || body.fullName).trim()
+    if (!folderName) {
+      return NextResponse.json({ error: 'A lab name or full name is required' }, { status: 400 })
+    }
+    if (!isLabFolderName(folderName)) {
+      return NextResponse.json({ error: 'This lab name cannot be used. Please choose another name without / or \\.' }, { status: 400 })
+    }
     const [nameTaken] = await db.select({ id: profiles.id }).from(profiles).where(
       sql`${profiles.role} = 'client' AND ${profiles.deletedAt} IS NULL AND lower(coalesce(nullif(trim(${profiles.labName}), ''), nullif(trim(${profiles.fullName}), ''))) = lower(${folderName})`
     ).limit(1)
@@ -67,7 +74,7 @@ export async function POST(req: NextRequest) {
           fullName: body.fullName || null,
           title: body.title || null,
           phone: body.phone || null,
-          labName: body.labName?.trim() || body.fullName?.trim() || null,
+          labName: folderName,
           postalCode: body.postalCode || null,
           city: body.city || null,
           state: body.state || null,

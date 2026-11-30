@@ -9,7 +9,8 @@ import { profiles } from '@/src/db/schema/profile'
 import { pickPerCase } from '@/src/lib/files-repo'
 import { createClient } from '@/src/lib/auth/server'
 import { and, asc, eq, inArray } from 'drizzle-orm'
-import { getProfileLabName } from '@/src/lib/profile-utils'
+import { labCanUseKey, labOf } from '@/src/lib/storage-access'
+import { storageFolder } from '@/src/lib/security/storage-rules'
 import { keyFromProxyUrl } from '@/src/lib/r2-objects'
 import { logActivity } from '@/src/lib/activity-log'
 import { extractPackage, r2RangeReader } from '@/src/lib/three-shape'
@@ -80,27 +81,12 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    // Resolve the owning client + the R2 lab-name prefix.
-    let clientId: string
-    let labName: string
-    if (profile.role === 'client') {
-      clientId = profile.id
-      labName = getProfileLabName(profile)
-    } else {
-      const sub = await Promise.resolve(profile.clientId ? [{ clientId: profile.clientId }] : [])
-        .then((r) => r[0])
-      if (!sub) {
-        return NextResponse.json({ error: 'Subuser parent client not found' }, { status: 400 })
-      }
-      clientId = sub.clientId
-      const parent = await db
-        .select()
-        .from(profiles)
-        .where(eq(profiles.id, clientId))
-        .limit(1)
-        .then((r) => r[0])
-      labName = getProfileLabName(parent)
+    // Resolve the owning client + its storage folder.
+    const lab = await labOf(profile)
+    if (!lab) {
+      return NextResponse.json({ error: 'Subuser parent client not found' }, { status: 400 })
     }
+    const clientId = lab.id
 
     const body = (await req.json().catch(() => null)) as { files?: IncomingFile[] } | null
     const files = body?.files
@@ -125,25 +111,22 @@ export async function POST(req: NextRequest) {
           { status: 400 },
         )
       }
-      // If a fileUrl is supplied it must point at THIS lab's namespace.
-      if (f.fileUrl && typeof f.fileUrl === 'string') {
-        const m = /[?&]labName=([^&]+)/.exec(f.fileUrl)
-        if (m && decodeURIComponent(m[1]) !== labName) {
-          return NextResponse.json({ error: 'File does not belong to your lab' }, { status: 403 })
-        }
-      }
     }
 
     // New uploads live in a per-upload folder (`<lab>/uploads/<id>/<name>`), so the key comes from the
-    // uploaded file's URL — pinned to this lab. Older clients that send no URL keep the flat `<lab>/<name>`.
-    const keyFor = (f: IncomingFile): string => {
-      const fromUrl = typeof f.fileUrl === 'string' ? keyFromProxyUrl(f.fileUrl) : null
-      return fromUrl && fromUrl.startsWith(`${labName}/`) && !fromUrl.includes('..') ? fromUrl : `${labName}/${f.fileName}`
+    // uploaded file's URL. Older clients that send no URL keep the flat `<lab>/<name>`. Either way the lab
+    // must be allowed to use that file.
+    const keys = files.map(
+      (f) => (typeof f.fileUrl === 'string' ? keyFromProxyUrl(f.fileUrl) : null) ?? `${storageFolder(lab)}/${f.fileName}`,
+    )
+    const usable = await Promise.all(keys.map((key) => labCanUseKey(lab, key)))
+    if (usable.includes(false)) {
+      return NextResponse.json({ error: 'File does not belong to your lab' }, { status: 403 })
     }
 
     // ── Extract each package, isolated ─────────────────────────────────────────
     const settled = await Promise.allSettled(
-      files.map((f) => extractPackage(r2RangeReader(keyFor(f)), f.fileName)),
+      files.map((f, i) => extractPackage(r2RangeReader(keys[i]), f.fileName)),
     )
     const results: ApiResult[] = settled.map((s, i): ApiResult => {
       if (s.status === 'fulfilled') {

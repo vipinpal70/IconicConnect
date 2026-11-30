@@ -8,7 +8,8 @@ import { isValidRoleForType } from '@/src/lib/auth/role';
 import { GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { r2, R2_BUCKET } from '@/src/lib/r2';
-import { getProfileLabName } from '@/src/lib/profile-utils';
+import { labCanUseKey, labOf } from '@/src/lib/storage-access';
+import { isCaseFileKey } from '@/src/lib/security/storage-rules';
 import { displayFileName } from '@/src/lib/case-file-keys';
 
 function objectKey(labName: string, fileName: string) {
@@ -39,6 +40,12 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Missing or invalid parameters' }, { status: 400 });
     }
 
+    // System folders (database backups, staged uploads, support files) are off limits to everyone here, staff too.
+    const key = objectKey(labName, fileName);
+    if (!isCaseFileKey(key)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     // Role-based security check
     let allowed = false;
 
@@ -49,35 +56,14 @@ export async function GET(req: NextRequest) {
       profile.role === 'account_manager'
     ) {
       allowed = true;
-    } else if (profile.role === 'client') {
-      const clientLab = getProfileLabName(profile);
-      if (
-        profile.labName === labName ||
-        clientLab === labName
-      ) {
-        allowed = true;
-      }
-    } else if (profile.role === 'subuser') {
-      const subUserRecord = await Promise.resolve(profile.clientId ? [{ clientId: profile.clientId }] : []);
-      if (subUserRecord.length) {
-        const parentClient = await db.select().from(profiles).where(eq(profiles.id, subUserRecord[0].clientId)).limit(1).then(res => res[0]);
-        if (parentClient) {
-          const parentLab = getProfileLabName(parentClient);
-          if (
-            parentClient.labName === labName ||
-            parentLab === labName
-          ) {
-            allowed = true;
-          }
-        }
-      }
+    } else {
+      const lab = await labOf(profile);
+      allowed = lab !== null && (await labCanUseKey(lab, key));
     }
 
     if (!allowed) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
-
-    const key = objectKey(labName, fileName);
 
     // Optional direct-to-R2 delivery (R2_DIRECT_DOWNLOADS=true): after the authorization above, redirect to a
     // short-lived presigned URL so the bytes go Cloudflare → browser instead of R2 → this server → nginx →
@@ -194,6 +180,12 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'Missing or invalid parameters' }, { status: 400 });
     }
 
+    // System folders (database backups, staged uploads, support files) are off limits to everyone here, staff too.
+    const key = objectKey(labName, fileName);
+    if (!isCaseFileKey(key)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     // Role-based security check
     let allowed = false;
 
@@ -203,35 +195,14 @@ export async function DELETE(req: NextRequest) {
       profile.role === 'designer'
     ) {
       allowed = true;
-    } else if (profile.role === 'client') {
-      const clientLab = getProfileLabName(profile);
-      if (
-        profile.labName === labName ||
-        clientLab === labName
-      ) {
-        allowed = true;
-      }
-    } else if (profile.role === 'subuser') {
-      const subUserRecord = await Promise.resolve(profile.clientId ? [{ clientId: profile.clientId }] : []);
-      if (subUserRecord.length) {
-        const parentClient = await db.select().from(profiles).where(eq(profiles.id, subUserRecord[0].clientId)).limit(1).then(res => res[0]);
-        if (parentClient) {
-          const parentLab = getProfileLabName(parentClient);
-          if (
-            parentClient.labName === labName ||
-            parentLab === labName
-          ) {
-            allowed = true;
-          }
-        }
-      }
+    } else {
+      const lab = await labOf(profile);
+      allowed = lab !== null && (await labCanUseKey(lab, key));
     }
 
     if (!allowed) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
-
-    const key = objectKey(labName, fileName);
 
     // This endpoint only discards an upload the user just made and then removed (before saving the case).
     // Anything a case, chat message or other record still points at must never be deleted here: older

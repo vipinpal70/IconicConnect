@@ -81,10 +81,17 @@ describe('isValidUploadFileName', () => {
 
 describe('isSafeStoredFileUrl', () => {
   const ok = '/api/cases/files?labName=Lab%20A&fileName=x.stl'
-  it('accepts our proxy URL for the expected lab only', () => {
+  it('accepts our proxy URL', () => {
     expect(isSafeStoredFileUrl(ok)).toBe(true)
-    expect(isSafeStoredFileUrl(ok, { expectedLabName: 'Lab A' })).toBe(true)
-    expect(isSafeStoredFileUrl(ok, { expectedLabName: 'Other Lab' })).toBe(false)
+  })
+  it('rejects other sites using our path, system folders and traversal', () => {
+    for (const bad of [
+      '//evil.example' + ok,
+      '/\\evil.example' + ok,
+      '/api/cases/files?labName=db-backups&fileName=x.dump',
+      '/api/cases/files?labName=support&fileName=a%2Fb.pdf',
+      '/api/cases/files?labName=Lab%20A&fileName=..%2FOther%2Fx.stl',
+    ]) expect(isSafeStoredFileUrl(bad)).toBe(false)
   })
   it('rejects dangerous or foreign URLs', () => {
     for (const bad of ['javascript:alert(1)', 'data:text/html,<script>', 'https://evil.example/x', 'http://169.254.169.254/latest', '//evil.example/x', '/etc/passwd', '', null, 42]) {

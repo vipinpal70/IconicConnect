@@ -1,4 +1,3 @@
-import { users } from '@/src/db/schema/profile'
 import { isValidUploadFileName } from '@/src/lib/security/file-name';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/src/db';
@@ -16,7 +15,7 @@ import { notifyCaseStatusChanged } from '@/src/lib/notifications/notification-di
 import { NotificationService } from '@/src/lib/notifications/notification-service';
 import { NotificationType } from '@/src/lib/notifications/notification-events';
 import { invalidateCasesCache } from '@/src/lib/redis-cache';
-import { getProfileLabName } from '@/src/lib/profile-utils';
+import { storageFolder } from '@/src/lib/security/storage-rules';
 import { BULK_UPLOAD_ROLES, BULK_ELIGIBLE_STATUS, bulkAttachDenialReason } from '@/src/lib/bulk-output-eligibility';
 import { matchFileToCase, needsNameOverride } from '@/src/lib/bulk-output-matching';
 import { caseScopedStorageName } from '@/src/lib/case-file-keys';
@@ -201,9 +200,10 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        const client = await db.select({ labName: profiles.labName, fullName: profiles.fullName, email: users.email }).from(profiles).innerJoin(users, eq(users.id, profiles.id))
+        const client = await db.select({ id: profiles.id, role: profiles.role, labName: profiles.labName }).from(profiles)
           .where(eq(profiles.id, caseRecord.clientId)).limit(1).then(r => r[0]);
-        const labName = getProfileLabName(client);
+        if (!client) throw new Error('Client not found for this case');
+        const labName = storageFolder(client);
 
         // Copy staged objects into case-scoped keys inside the lab's namespace (readable by the
         // download proxy, and never colliding with the lab's scan or another case's files).

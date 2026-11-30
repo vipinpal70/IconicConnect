@@ -1,4 +1,4 @@
-import { getProfileLabName } from '@/src/lib/profile-utils';
+import { storageFolder } from '@/src/lib/security/storage-rules';
 import { putLabFile } from '@/src/lib/r2-put';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/src/db';
@@ -55,7 +55,7 @@ export async function POST(
     }
 
     const [clientProfile] = await db.select().from(profiles).where(eq(profiles.id, caseRecord.clientId)).limit(1);
-    const labName = clientProfile ? getProfileLabName(clientProfile) : '';
+    const labName = clientProfile ? storageFolder(clientProfile) : '';
     if (!labName) return NextResponse.json({ error: 'Lab not found for case' }, { status: 400 });
     const safeName = file.name.replace(/[\\/]/g, '_');
     let fileUrl: string;

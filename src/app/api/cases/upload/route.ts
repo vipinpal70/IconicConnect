@@ -13,7 +13,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { r2, R2_BUCKET } from '@/src/lib/r2';
-import { getProfileLabName } from '@/src/lib/profile-utils';
+import { isCaseFileKey, storageFolder } from '@/src/lib/security/storage-rules';
 import { displayFileName, uploadStorageName } from '@/src/lib/case-file-keys';
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024; // 5GB
@@ -62,12 +62,14 @@ async function resolveClientContext(profile: AuthedProfile, adminClientId: strin
   let clientProfile = profile;
   if (clientId !== profile.id) {
     const targetProfile = await db.select().from(profiles).where(eq(profiles.id, clientId)).limit(1).then(r => r[0]);
-    if (targetProfile) {
-      clientProfile = targetProfile as AuthedProfile;
+    // Never fall back to the caller's own folder: the file would end up where the lab can't open it
+    if (!targetProfile) {
+      return { error: NextResponse.json({ error: 'Client not found' }, { status: 404 }) };
     }
+    clientProfile = targetProfile as AuthedProfile;
   }
 
-  const labName = getProfileLabName(clientProfile);
+  const labName = storageFolder(clientProfile);
   return { clientId, labName };
 }
 
@@ -84,13 +86,13 @@ function buildFileUrl(labName: string, fileName: string) {
 /**
  * sign / complete / abort take a client-supplied `key`. Without this check any logged-in user could act
  * on (or, in `complete`, claim a file URL under) another lab's folder. Lab users may only use keys inside
- * their own lab folder; staff may use any lab folder but never the bulk-upload staging area.
+ * their own lab folder; staff may use any lab folder but never the system's own (backups, staging, support).
  */
 async function assertKeyAllowed(profile: AuthedProfile, key: unknown): Promise<NextResponse | null> {
   if (typeof key !== 'string' || !key || key.length > 1024 || key.includes('..') || key.startsWith('/')) {
     return NextResponse.json({ error: 'Invalid key' }, { status: 400 });
   }
-  if (key.startsWith('bulk-staging/')) {
+  if (!isCaseFileKey(key)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   if (isValidRoleForType('admin_portal', profile.role)) return null;

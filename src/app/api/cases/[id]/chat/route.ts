@@ -3,6 +3,9 @@ import { z } from 'zod';
 import { db } from '@/src/db';
 import { chatMessages } from '@/src/db/schema/chat';
 import { insertFiles } from '@/src/lib/files-repo';
+import { isLabRole } from '@/src/lib/case-access';
+import { isSafeStoredFileUrl } from '@/src/lib/security/safe-url';
+import { labCanUseFileUrl, labOf } from '@/src/lib/storage-access';
 import { loadChatChanges, loadChatPage, openChat, toChatPayload } from '@/src/lib/chat-messages';
 import { profiles } from '@/src/db/schema/profile';
 import { cases } from '@/src/db/schema/case';
@@ -100,6 +103,14 @@ export async function POST(
 
     // 2. Anyone with chat access (checked above via canAccessCaseChat) may attach a file.
     if (fileUrl) {
+      // The link is shown to everyone on the case: only our own file links, and for labs only to their own files.
+      const lab = isLabRole(profile.role) ? await labOf(profile) : null;
+      const allowed = isLabRole(profile.role)
+        ? lab !== null && (await labCanUseFileUrl(lab, fileUrl))
+        : isSafeStoredFileUrl(fileUrl);
+      if (!allowed) {
+        return NextResponse.json({ error: 'Invalid file reference. Please re-upload the file.' }, { status: 400 });
+      }
       // Check max file size limit (500MB)
       if (fileSize && Number(fileSize) > 500 * 1024 * 1024) {
         return NextResponse.json({ error: 'Forbidden: File size exceeds the 500MB limit for chat messages' }, { status: 400 });

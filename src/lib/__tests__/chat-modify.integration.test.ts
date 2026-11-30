@@ -228,9 +228,10 @@ describe.runIf(enabled)('case chat edit / delete (database)', async () => {
     expect(await chatJobs.removeUnreferencedUploads(foreign, { deleteKeys })).toEqual({ removed: 0 })
     expect(deleteKeys).not.toHaveBeenCalled()
 
-    const id = await send('lab', 'x', { fileUrl: '/api/cases/files?labName=Other%20Lab&fileName=scan.stl', fileName: 'scan.stl' })
+    // Labs can no longer attach such a file (storage-access tests); staff can
+    const id = await send('designer', 'x', { fileUrl: '/api/cases/files?labName=Other%20Lab&fileName=scan.stl', fileName: 'scan.stl' })
     queue.add.mockClear()
-    expect((await remove('lab', id)).status).toBe(204)
+    expect((await remove('designer', id)).status).toBe(204)
     expect(queue.add).not.toHaveBeenCalled()
   })
 
