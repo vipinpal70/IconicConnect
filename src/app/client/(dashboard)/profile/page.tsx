@@ -1,8 +1,9 @@
 "use client"
 
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/src/lib/auth/client";
-import { fetchProfileWithCache, invalidateProfileCache } from "@/src/lib/profile-cache";
+import { fetchProfileFresh, invalidateProfileCache } from "@/src/lib/profile-cache";
 import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/card";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
@@ -37,10 +38,22 @@ interface Profile {
   role?: string;
   status?: string;
   onBoardedAt?: string;
+  /** Sub-users only: the lab they belong to. */
+  lab?: {
+    labName: string | null;
+    fullName: string | null;
+    email: string;
+    phone: string | null;
+    city: string | null;
+    state: string | null;
+    country: string | null;
+    onBoardedAt: string | null;
+  };
 }
 
 export default function ProfilePage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
 
   const [profile, setProfile] = useState<Profile | null>(null);
   const [priceList, setPriceList] = useState<PriceListEntryFull[]>([]);
@@ -55,7 +68,7 @@ export default function ProfilePage() {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
 
-        const data = await fetchProfileWithCache();
+        const data = await fetchProfileFresh();
         if (!data) throw new Error("Failed to fetch profile");
         setProfile(data as any);
 
@@ -98,15 +111,17 @@ export default function ProfilePage() {
     }
   };
 
+  // Company details are the lab's: for a sub-user that is the owner's record, not their own.
+  const company = profile?.lab ?? profile;
   const displayProfile = {
-    company: profile?.labName || profile?.fullName || "—",
+    company: company?.labName || company?.fullName || "—",
     status: profile?.status || "—",
-    onboardedAt: profile?.onBoardedAt ? new Date(profile.onBoardedAt).toLocaleDateString() : "—",
+    onboardedAt: company?.onBoardedAt ? new Date(company.onBoardedAt).toLocaleDateString() : "—",
     id: profile?.id || "—",
-    location: [profile?.city, profile?.state, profile?.country].filter(Boolean).join(", ") || "—",
-    email: profile?.email || "—",
-    phone: profile?.phone || "—",
-    poc: profile?.fullName || profile?.name || "—",
+    location: [company?.city, company?.state, company?.country].filter(Boolean).join(", ") || "—",
+    email: company?.email || "—",
+    phone: company?.phone || "—",
+    poc: company?.fullName || "—",
     title: profile?.title || (profile?.role === "admin" ? "Administrator" : profile?.role) || "—",
   };
 
@@ -136,6 +151,7 @@ export default function ProfilePage() {
       if (!res.ok) throw new Error(payload.error || "Failed to update profile");
       setProfile((prev) => prev ? { ...prev, ...profileDraft } : prev);
       invalidateProfileCache();
+      queryClient.invalidateQueries({ queryKey: ["my-profile"] });
       toast.success("Profile updated");
       setEditingProfile(false);
     } catch (err: any) {

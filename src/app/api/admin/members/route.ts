@@ -1,13 +1,14 @@
 import { logAuthEvent } from '@/src/lib/auth/audit'
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/src/db';
-import { profiles } from '@/src/db/schema/profile';
+import { profiles, users } from '@/src/db/schema/profile';
 import { createUserWithProfile, EmailTakenError } from '@/src/lib/auth/auth-service';
 import { createSetPasswordLink, setPasswordBlock } from '@/src/lib/security/set-password-link';
 import { escapeHtml } from '@/src/lib/security/html';
 import { validatePasswordStrength } from '@/src/lib/security/password';
 import { createClient } from '@/src/lib/auth/server';
-import { eq, desc } from 'drizzle-orm';
+import { eq, desc, getTableColumns } from 'drizzle-orm';
+import { parseStoredPhone, validateNationalPhone } from '@/src/lib/phone';
 import { logActivity } from '@/src/lib/activity-log';
 import { isValidRoleForType } from '@/src/lib/auth/role';
 import { NotificationService } from '@/src/lib/notifications/notification-service';
@@ -49,7 +50,11 @@ export async function GET(req: NextRequest) {
   const status = searchParams.get('status');
 
   try {
-    const query = db.select().from(profiles).orderBy(desc(profiles.createdAt));
+    // Email lives in `users`, not `profiles`.
+    const query = db.select({ ...getTableColumns(profiles), email: users.email })
+      .from(profiles)
+      .innerJoin(users, eq(users.id, profiles.id))
+      .orderBy(desc(profiles.createdAt));
     
     // Exclude client and subuser roles from the team list
     const members = (await query).filter(m => !['client', 'subuser'].includes(m.role));
@@ -95,13 +100,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: passwordError }, { status: 400 });
     }
 
+    // Phone is optional when adding a member, but must be valid when given.
+    if (phone) {
+      const parsedPhone = parseStoredPhone(phone);
+      const phoneError = validateNationalPhone(parsedPhone.countryCode, parsedPhone.nationalNumber);
+      if (phoneError) {
+        return NextResponse.json({ error: phoneError }, { status: 400 });
+      }
+    }
+
     // Credentials + profile in one transaction.
     let authData: { user: { id: string } };
     try {
       const created = await createUserWithProfile({
         email,
         password,
-        profile: { fullName, role, userType, phone, status: 'active' },
+        profile: { fullName, role, userType, phone: phone || null, status: 'active' },
       });
       authData = { user: { id: created.id } };
       logAuthEvent({ event: 'account_created', userId: created.id, actorId: user.id, email, headers: req.headers, details: { via: 'admin', role, userType } });

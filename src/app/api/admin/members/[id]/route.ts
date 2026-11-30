@@ -3,12 +3,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getEmail, revokeAccess } from '@/src/lib/auth/auth-service'
 import { db } from '@/src/db';
 import { profiles } from '@/src/db/schema/profile';
+import { invoices } from '@/src/db/schema/invoice';
 import { deleteUser } from '@/src/lib/auth/auth-service';
 import { createClient } from '@/src/lib/auth/server';
 import { eq } from 'drizzle-orm';
 import { logActivity } from '@/src/lib/activity-log';
 import { parseStoredPhone, validateNationalPhone } from '@/src/lib/phone';
-import { deleteCachedData } from '@/src/lib/redis-cache';
+import { deleteCachedData, invalidateInvoiceCache } from '@/src/lib/redis-cache';
 
 type MemberUpdateData = {
   fullName?: string
@@ -61,7 +62,8 @@ export async function GET(
       return NextResponse.json({ error: 'Member not found' }, { status: 404 });
     }
 
-    return NextResponse.json(profile);
+    // Email lives in `users`, not `profiles`.
+    return NextResponse.json({ ...profile, email: await getEmail(profile.id) });
   } catch (error) {
     console.error('Error fetching member:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
@@ -161,6 +163,23 @@ export async function PATCH(
       deleteCachedData(`client:${id}`),
       deleteCachedData('clients:list:v2'),
     ])
+
+    // Cached invoices and billing pages hold a copy of the client's name and phone.
+    const contactChanged =
+      (fullName !== undefined && fullName !== existingProfile?.fullName) ||
+      (phone !== undefined && phone !== existingProfile?.phone);
+    if (existingProfile?.role === 'client' && contactChanged) {
+      // The profile is already saved: a cache problem must not report the save as failed.
+      try {
+        const clientInvoices = await db.select({ id: invoices.id }).from(invoices).where(eq(invoices.clientId, id));
+        await Promise.all([
+          invalidateInvoiceCache(id),
+          ...clientInvoices.map((inv) => deleteCachedData(`invoice:${inv.id}`)),
+        ]);
+      } catch (cacheError) {
+        console.error('[members PATCH] invoice cache refresh failed', cacheError);
+      }
+    }
 
     await logActivity({
       actor: currentProfile,

@@ -14,6 +14,7 @@ import {
 } from "lucide-react"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/src/components/ui/select"
 import { COUNTRY_CODES, formatPhoneForStorage, parseStoredPhone, validateNationalPhone } from "@/src/lib/phone"
+import { invalidateProfileCache } from "@/src/lib/profile-cache"
 import { toast } from "sonner"
 import { useParams, useRouter } from "next/navigation"
 
@@ -85,8 +86,10 @@ export default function MemberDetailPage() {
     },
     onSuccess: () => {
       toast.success('Member profile updated')
+      if (currentUser?.id === id) invalidateProfileCache()
       queryClient.invalidateQueries({ queryKey: ['member', id] })
       queryClient.invalidateQueries({ queryKey: ['members'] })
+      queryClient.invalidateQueries({ queryKey: ['admin-me'] })
     },
     onError: (err: Error) => toast.error(err.message)
   })

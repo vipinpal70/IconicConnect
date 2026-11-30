@@ -1235,19 +1235,18 @@ export function CaseDetailView({
 									<DetailRow
 										label="Designer"
 										value={
-											caseRecord.designerName || caseRecord.designerId || "—"
+											caseRecord.designerName || (caseRecord.designerId ? "Designer" : "—")
 										}
 									/>
 									<DetailRow
 										label="QC"
-										value={caseRecord.qcName || caseRecord.qcId || "—"}
+										value={caseRecord.qcName || (caseRecord.qcId ? "QC" : "—")}
 									/>
 									<DetailRow
 										label="Account Manager"
 										value={
 											caseRecord.accountManagerName ||
-											caseRecord.accountManagerId ||
-											"—"
+											(caseRecord.accountManagerId ? "Account Manager" : "—")
 										}
 									/>
 									<DetailRow

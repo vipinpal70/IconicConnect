@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getEmail, revokeAccess } from '@/src/lib/auth/auth-service'
 import { logAuthEvent } from '@/src/lib/auth/audit'
-import { eq } from 'drizzle-orm'
+import { eq, getTableColumns } from 'drizzle-orm'
 import { db } from '@/src/db'
-import { profiles } from '@/src/db/schema/profile'
+import { profiles, users } from '@/src/db/schema/profile'
 import { createClient } from '@/src/lib/auth/server'
 import { getCachedData, setCachedData, deleteCachedData, invalidateCasesCache } from '@/src/lib/redis-cache'
 import { logActivity } from '@/src/lib/activity-log'
@@ -43,12 +43,18 @@ export async function GET(
     const { id } = await params
     const key = clientKey(id)
 
-    const cached = await getCachedData<typeof profiles.$inferSelect>(key)
-    if (cached) {
+    const cached = await getCachedData<typeof profiles.$inferSelect & { email?: string }>(key)
+    // Entries cached before email was included count as a miss and get replaced.
+    if (cached?.email) {
       return NextResponse.json({ data: cached })
     }
 
-    const [client] = await db.select().from(profiles).where(eq(profiles.id, id)).limit(1)
+    // Email lives in `users`, not `profiles`.
+    const [client] = await db.select({ ...getTableColumns(profiles), email: users.email })
+      .from(profiles)
+      .innerJoin(users, eq(users.id, profiles.id))
+      .where(eq(profiles.id, id))
+      .limit(1)
 
     if (!client || client.role !== 'client') {
       return NextResponse.json({ error: 'Client not found' }, { status: 404 })

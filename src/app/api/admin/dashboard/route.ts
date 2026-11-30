@@ -107,9 +107,11 @@ export async function GET(req: NextRequest) {
         designerId: cases.designerId,
         clientLabName: profiles.labName,
         clientFullName: profiles.fullName,
+        clientEmail: users.email,
       })
       .from(cases)
       .leftJoin(profiles, eq(cases.clientId, profiles.id))
+      .leftJoin(users, eq(users.id, profiles.id))
       .orderBy(desc(cases.updatedAt))
       .limit(10);
 
@@ -143,7 +145,7 @@ export async function GET(req: NextRequest) {
         restoration = data.caseType || data.caseType1 || "Custom Restoration";
       }
 
-      const clientLabel = c.clientLabName || c.clientFullName || "Client";
+      const clientLabel = c.clientLabName || c.clientFullName || c.clientEmail || "Client";
       const designerLabel = c.designerId ? (designersMap.get(c.designerId) || "unallocated") : "unallocated";
 
       return {
@@ -183,6 +185,7 @@ export async function GET(req: NextRequest) {
         id: profiles.id,
         labName: profiles.labName,
         fullName: profiles.fullName,
+        email: users.email,
         status: profiles.status,
         plan: profiles.plan,
         city: profiles.city,
@@ -192,6 +195,7 @@ export async function GET(req: NextRequest) {
         createdAt: profiles.createdAt,
       })
       .from(profiles)
+      .innerJoin(users, eq(users.id, profiles.id))
       .where(eq(profiles.role, "client"))
       .orderBy(desc(profiles.createdAt))
       .limit(6);
@@ -205,7 +209,7 @@ export async function GET(req: NextRequest) {
       })),
       recentClients: recentClientsResult.map((c) => ({
         id: c.id,
-        name: c.labName || c.fullName || "Unnamed Lab",
+        name: c.labName || c.fullName || c.email,
         status: c.status,
         plan: c.plan,
         location: [c.city, c.state, c.country].filter(Boolean).join(", ") || null,

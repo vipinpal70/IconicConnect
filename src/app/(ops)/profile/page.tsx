@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
-import { fetchProfileWithCache, invalidateProfileCache } from "@/src/lib/profile-cache"
+import { fetchProfileFresh, invalidateProfileCache } from "@/src/lib/profile-cache"
 import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/card"
 import { Button } from "@/src/components/ui/button"
 import { Input } from "@/src/components/ui/input"
@@ -31,8 +31,10 @@ export default function ProfilePage() {
   })
 
   const { data: profile, isLoading } = useQuery<ProfileData>({
-    queryKey: ["my-profile"],
-    queryFn: fetchProfileWithCache as any,
+    // Own key: the sidebar fills "my-profile" from the browser's copy. Invalidating "my-profile" refreshes both.
+    queryKey: ["my-profile", "fresh"],
+    queryFn: fetchProfileFresh as any,
+    staleTime: 0,
   })
 
   const updateMutation = useMutation({

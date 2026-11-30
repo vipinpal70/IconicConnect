@@ -213,7 +213,7 @@ export default function ClientProfilePage() {
               Back to clients
             </Button>
             <div>
-              <h1 className="text-2xl font-semibold text-foreground">{client?.labName || "Client details"}</h1>
+              <h1 className="text-2xl font-semibold text-foreground">{client?.labName || client?.fullName || client?.email || "Client details"}</h1>
               <p className="text-sm text-muted-foreground">Full client profile and price list editor</p>
             </div>
           </div>

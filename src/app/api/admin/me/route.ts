@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/src/db';
 import { profiles } from '@/src/db/schema/profile';
+import { getEmail } from '@/src/lib/auth/auth-service';
 import { createClient } from '@/src/lib/auth/server';
 import { eq } from 'drizzle-orm';
 
@@ -20,7 +21,8 @@ export async function GET() {
       return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
     }
 
-    return NextResponse.json(profile);
+    // Email lives in `users`, not `profiles`.
+    return NextResponse.json({ ...profile, email: await getEmail(profile.id) });
   } catch (error) {
     console.error('[api/admin/me] Error:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });

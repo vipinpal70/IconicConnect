@@ -6,10 +6,10 @@ export interface ProfileData {
   [key: string]: any;
 }
 
-const SESSION_KEY = 'iconic_user_profile'
-const SESSION_TS  = 'iconic_user_profile_ts'
-const LOCAL_KEY   = 'iconic_user_profile_local'
-const LOCAL_TS    = 'iconic_user_profile_local_ts'
+const SESSION_KEY = 'iconic_user_profile_v2'
+const SESSION_TS  = 'iconic_user_profile_v2_ts'
+const LOCAL_KEY   = 'iconic_user_profile_v2_local'
+const LOCAL_TS    = 'iconic_user_profile_v2_local_ts'
 const SESSION_TTL = 10 * 60 * 1000  // 10 minutes
 const LOCAL_TTL   = 60 * 60 * 1000  // 1 hour
 
@@ -62,8 +62,16 @@ export async function fetchProfileWithCache(): Promise<ProfileData | null> {
     return fromLocal
   }
 
+  return fetchProfileFresh()
+}
+
+/**
+ * Skips the browser's copy and replaces it. For the profile pages, which must show changes made elsewhere
+ * (for example a phone number an admin just corrected).
+ */
+export async function fetchProfileFresh(): Promise<ProfileData | null> {
   try {
-    const res = await fetch('/api/profile')
+    const res = await fetch('/api/profile', { cache: 'no-store' })
     if (!res.ok) return null
     const data: ProfileData = await res.json()
 
