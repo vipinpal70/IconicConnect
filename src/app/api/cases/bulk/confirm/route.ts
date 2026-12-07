@@ -250,7 +250,7 @@ export async function POST(req: NextRequest) {
         }
 
         await Promise.all([
-          invalidateCasesCache(caseRecord.clientId),
+          invalidateCasesCache(caseRecord.clientId, item.caseId),
           deleteCachedData(`case:detail:${item.caseId}`),
         ]);
 

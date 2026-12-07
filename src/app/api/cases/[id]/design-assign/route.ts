@@ -146,7 +146,7 @@ export async function POST(
       notes: typeof notes === 'string' ? notes : null,
     })
 
-    await invalidateCasesCache(caseRecord.clientId).catch(() => {})
+    await invalidateCasesCache(caseRecord.clientId, id).catch(() => {})
     await deleteCachedData(`case:detail:${id}`).catch(() => {})
 
     await logActivity({
@@ -212,7 +212,7 @@ export async function DELETE(
 
     await withdrawDesignCentreToInternal({ caseId: id, designerId, actorId: auth.profile.id, status })
 
-    await invalidateCasesCache(caseRecord.clientId).catch(() => {})
+    await invalidateCasesCache(caseRecord.clientId, id).catch(() => {})
     await deleteCachedData(`case:detail:${id}`).catch(() => {})
 
     await logActivity({

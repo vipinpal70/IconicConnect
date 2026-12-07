@@ -45,7 +45,7 @@ export async function PATCH(
       .where(eq(cases.id, id))
       .returning()
 
-    await invalidateCasesCache(caseRecord?.clientId).catch(() => {})
+    await invalidateCasesCache(caseRecord?.clientId, id).catch(() => {})
 
     await logActivity({
       actor: auth.profile,

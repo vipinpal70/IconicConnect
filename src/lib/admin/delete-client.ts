@@ -20,6 +20,8 @@ export interface DeleteClientResult {
   clientId: string
   subUserProfileIds: string[]
   casesDeleted: number
+  /** The deleted cases: open lists drop them (live updates). */
+  caseIds: string[]
   authDeleteErrors: { id: string; error: string }[]
 }
 
@@ -94,6 +96,7 @@ export async function deleteClientCompletely(clientId: string): Promise<DeleteCl
     clientId,
     subUserProfileIds,
     casesDeleted: caseIds.length,
+    caseIds,
     authDeleteErrors,
   }
 }

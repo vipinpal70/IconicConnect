@@ -165,7 +165,7 @@ export async function POST(
       notes: typeof notes === 'string' ? notes : null,
     })
 
-    await invalidateCasesCache(caseRecord.clientId).catch(() => {})
+    await invalidateCasesCache(caseRecord.clientId, id).catch(() => {})
 
     await logActivity({
       actor: auth.profile,

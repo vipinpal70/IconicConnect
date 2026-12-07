@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { liveStats } from '@/src/lib/live/stream'
 import { timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -63,6 +64,8 @@ export async function GET(req: NextRequest) {
       schema: { applied, expected, error: schemaCheck.error, hint: schemaOk ? undefined : 'run: npm run db:migrate' },
       node: process.version, uptimeSeconds: Math.round(process.uptime()),
       memoryMb: Math.round(process.memoryUsage().rss / 1048576),
+      // This process only: each web process has its own streams
+      live: { mode: process.env.LIVE_UPDATES || 'on', ...liveStats() },
     }
   }
   return NextResponse.json(body, { status: ok ? 200 : 503, headers: { 'Cache-Control': 'no-store' } })

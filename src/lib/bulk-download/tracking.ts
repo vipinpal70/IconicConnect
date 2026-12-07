@@ -118,7 +118,7 @@ export async function completeClaim(
       .where(eq(cases.id, info.caseId))
   })
   await Promise.all([
-    invalidateCasesCache(info.clientId).catch(() => {}),
+    invalidateCasesCache(info.clientId, info.caseId, { staffOnly: info.scope === 'internal_files' }).catch(() => {}),
     deleteCachedData(`case:detail:${info.caseId}`).catch(() => {}),
   ])
 }
@@ -158,7 +158,7 @@ export async function resetCaseDownloads(
     }
   })
   await Promise.all([
-    invalidateCasesCache(row.clientId).catch(() => {}),
+    invalidateCasesCache(row.clientId, caseId).catch(() => {}),
     deleteCachedData(`case:detail:${caseId}`).catch(() => {}),
   ])
   return { clientId: row.clientId }

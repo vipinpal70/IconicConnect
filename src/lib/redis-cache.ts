@@ -1,4 +1,5 @@
 import { connection } from './queue/client';
+import { publishCaseChange, recheckLabBadges } from './live/publish';
 import { OPS_DASHBOARD_CACHE_KEYS } from './ops-dashboard-keys';
 
 const DEFAULT_TTL = 3600; // 1 hour default cache time
@@ -109,7 +110,16 @@ export async function invalidateNotificationCache(userId: string): Promise<void>
 /**
  * Invalidates cases and dashboard caches for clients and admins
  */
-export async function invalidateCasesCache(clientId?: string | null): Promise<void> {
+/**
+ * `caseIds`: the cases that changed. Their cached details go too, and only then do open browsers hear about it
+ * (live updates), so what they fetch is the new state. Leave it out when it isn't known which: they reload.
+ * `staffOnly`: labs see none of this change.
+ */
+export async function invalidateCasesCache(
+  clientId?: string | null,
+  caseIds?: string | string[],
+  opts: { staffOnly?: boolean } = {},
+): Promise<void> {
   if (connection.status !== 'ready') {
     console.warn(`[Redis Cache Invalidation] Redis is not ready. Skipping cache invalidation for Client: ${clientId || 'ALL'}`);
     return;
@@ -135,6 +145,11 @@ export async function invalidateCasesCache(clientId?: string | null): Promise<vo
         deleteKeysByPattern('analytics:client:*'),
       ]);
     }
+
+    const ids = caseIds === undefined ? [] : [caseIds].flat();
+    if (ids.length) await connection.del(...ids.map((id) => `case:detail:${id}`));
+    await publishCaseChange(opts.staffOnly ? null : clientId ?? null, ids);
+    if (clientId && !opts.staffOnly) await recheckLabBadges(clientId); // "something about your cases changed"
 
     console.log(`[Redis Cache Invalidation] Invalidated cache for Client: ${clientId || 'ALL'}`);
   } catch (error) {

@@ -855,7 +855,7 @@ export async function PUT(
 
     if (updatedCase.length > 0) {
       await Promise.all([
-        invalidateCasesCache(updatedCase[0].clientId),
+        invalidateCasesCache(updatedCase[0].clientId, id),
         deleteCachedData(`case:detail:${id}`),
       ])
     }
@@ -965,7 +965,7 @@ export async function DELETE(
     });
 
     await Promise.all([
-      invalidateCasesCache(caseRecord.clientId),
+      invalidateCasesCache(caseRecord.clientId, id),
       deleteCachedData(`case:detail:${id}`),
     ])
 

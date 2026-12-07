@@ -137,7 +137,7 @@ export async function POST(
     }
 
     await Promise.all([
-      invalidateCasesCache(caseRecord.clientId),
+      invalidateCasesCache(caseRecord.clientId, id),
       deleteCachedData(`case:detail:${id}`),
     ])
 
