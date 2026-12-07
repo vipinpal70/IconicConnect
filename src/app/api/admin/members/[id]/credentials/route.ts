@@ -1,4 +1,5 @@
 import { createSetPasswordLink, setPasswordBlock } from '@/src/lib/security/set-password-link'
+import { logAuthEvent } from '@/src/lib/auth/audit'
 import { escapeHtml } from '@/src/lib/security/html'
 import { validatePasswordStrength } from '@/src/lib/security/password'
 import { NextRequest, NextResponse } from 'next/server';
@@ -61,6 +62,8 @@ export async function POST(
     // 3. Send email with new credentials via Queue — queueEmailSafely never
     // throws, so a queue/Redis failure here can't 500 a request whose primary
     // action (the password change above) already succeeded.
+    logAuthEvent({ event: 'pw_changed_by_admin', userId: id, actorId: actorProfile.id, email: profile.email, headers: req.headers, details: { sessionsRevoked: true } });
+
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
     const setLink = await createSetPasswordLink(profile.email);
     const { queued: emailQueued, error: emailError } = await queueEmailSafely({

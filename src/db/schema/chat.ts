@@ -17,6 +17,7 @@ export const chatMessages = pgTable('chat_messages', {
 }, (table) => ({
   caseIdx: index('chat_messages_case_id_idx').on(table.caseId),
   caseCreatedAtIdx: index('chat_messages_case_created_at_idx').on(table.caseId, table.createdAt),
+  fileUrlHashIdx: index('chat_messages_file_url_hash_idx').using('hash', table.fileUrl), // migration 0060
 }));
 
 export const chatReadStates = pgTable('chat_read_states', {

@@ -5,6 +5,8 @@
  * */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { isUniqueViolation } from '@/src/lib/db-errors'
+import { logAuthEvent } from '@/src/lib/auth/audit'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { db } from '@/src/db'
 import { authCredentials, profiles } from '@/src/db/schema'
@@ -18,18 +20,21 @@ export async function GET() {
     // check the requested user should be admin only
 }
 
+const MIN_SECRET_LENGTH = 32
+
 function secretMatches(provided: string | null): boolean {
     const expected = process.env.ADMIN_SIGNUP_SECRET
     // Fail closed: no configured secret, or no secret supplied, means NO bootstrap access.
     if (!expected || !provided) return false
+    // This endpoint is reachable WITHOUT logging in and can mint an administrator, so the secret must be strong.
+    // A short/guessable value (a word, a username, "admin123"…) is treated exactly like "not configured".
+    if (expected.length < MIN_SECRET_LENGTH) {
+        console.error(`[admin/register] ADMIN_SIGNUP_SECRET is shorter than ${MIN_SECRET_LENGTH} characters — bootstrap disabled. Generate one with: openssl rand -hex 32`)
+        return false
+    }
     const a = Buffer.from(provided)
     const b = Buffer.from(expected)
     return a.length === b.length && timingSafeEqual(a, b)
-}
-
-function getDatabaseErrorCode(error: unknown): string | undefined {
-    if (typeof error !== 'object' || error === null || !('code' in error)) return undefined
-    return typeof error.code === 'string' ? error.code : undefined
 }
 
 export async function POST(req: NextRequest) {
@@ -37,12 +42,15 @@ export async function POST(req: NextRequest) {
         // Creating an admin requires EITHER an already-authenticated active admin
         // OR the server-side bootstrap secret (first-admin setup). Never neither.
         let authorised = secretMatches(req.headers.get('x-admin-secret'))
+        const viaBootstrap = authorised
+        let actorId: string | null = null
         if (!authorised) {
             const user = await getRequestUser()
             if (user) {
                 const [caller] = await db.select({ role: profiles.role, status: profiles.status })
                     .from(profiles).where(eq(profiles.id, user.id)).limit(1)
                 authorised = caller?.role === 'admin' && caller.status === 'active'
+                if (authorised) actorId = user.id
             }
         }
         if (!authorised) {
@@ -89,7 +97,7 @@ export async function POST(req: NextRequest) {
             })
         } catch (dbError) {
             console.error('[admin/register] profile insert failed', dbError)
-            if (getDatabaseErrorCode(dbError) === '23505') {
+            if (isUniqueViolation(dbError)) {
                 return NextResponse.json(
                     { error: 'A user with this email already exists.' },
                     { status: 409 }
@@ -100,6 +108,8 @@ export async function POST(req: NextRequest) {
                 { status: 500 }
             )
         }
+
+        logAuthEvent({ event: 'account_created', userId, actorId, email, headers: req.headers, details: { via: viaBootstrap ? 'admin_bootstrap' : 'admin', role } })
 
         // Automatically seed default catalog and client price list
         await handleProfileCreated(userId, role).catch((err) =>

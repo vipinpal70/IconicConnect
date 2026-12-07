@@ -5,6 +5,7 @@ import { db } from '@/src/db'
 import { authCredentials, authRecoveryTokens } from '@/src/db/schema'
 import { hashPassword } from '@/src/lib/auth/password-hash'
 import { destroyAllSessions } from '@/src/lib/auth/session'
+import { logAuthEvent } from '@/src/lib/auth/audit'
 
 export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => null)
@@ -29,6 +30,7 @@ export async function POST(request: NextRequest) {
     ))
     .limit(1)
   if (!recovery) {
+    logAuthEvent({ event: 'pw_reset_invalid_token', headers: request.headers })
     return NextResponse.json({ error: 'Invalid or expired recovery link.' }, { status: 400 })
   }
 
@@ -67,5 +69,6 @@ export async function POST(request: NextRequest) {
   }
 
   await destroyAllSessions(recoveredUserId)
+  logAuthEvent({ event: 'pw_reset_done', userId: recoveredUserId, headers: request.headers, details: { sessionsRevoked: true } })
   return NextResponse.json({ success: true })
 }

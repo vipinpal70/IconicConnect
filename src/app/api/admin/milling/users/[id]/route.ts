@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { logAuthEvent } from '@/src/lib/auth/audit'
 import { db } from '@/src/db'
 import { profiles } from '@/src/db/schema/profile'
 import { supabaseAdmin } from '@/src/lib/supabase/admin'
@@ -10,7 +11,7 @@ import { logActivity } from '@/src/lib/activity-log'
 // Tolerant of the auth user already being missing (the orphaned-profile
 // case the credentials-reset endpoint tells admins to recover from here).
 export async function DELETE(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const auth = await requireAdmin()
@@ -29,6 +30,7 @@ export async function DELETE(
     }
 
     await db.delete(profiles).where(eq(profiles.id, id))
+    logAuthEvent({ event: 'account_deleted', userId: null, actorId: auth.profile.id, email: user.email, headers: req.headers, details: { portal: 'milling' } })
 
     await logActivity({
       actor: auth.profile,

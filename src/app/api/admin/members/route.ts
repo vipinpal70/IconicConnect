@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isUniqueViolation } from '@/src/lib/db-errors'
+import { logAuthEvent } from '@/src/lib/auth/audit';
 import { db } from '@/src/db';
 import { profiles } from '@/src/db/schema/profile';
 import { supabaseAdmin } from '@/src/lib/supabase/admin';
@@ -125,11 +127,13 @@ export async function POST(req: NextRequest) {
       await supabaseAdmin.auth.admin.deleteUser(authData.user.id).catch((delErr) =>
         console.error('[admin/members] failed to clean up orphaned auth user', delErr)
       );
-      if (dbError?.code === '23505') {
+      if (isUniqueViolation(dbError)) {
         return NextResponse.json({ error: 'A user with this email already exists.' }, { status: 409 });
       }
       return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
     }
+
+    logAuthEvent({ event: 'account_created', userId: authData.user.id, actorId: user.id, email, headers: req.headers, details: { via: 'admin', role } });
 
     // Automatically seed default catalog and client price list
     await handleProfileCreated(authData.user.id, role, user.id).catch((err) =>

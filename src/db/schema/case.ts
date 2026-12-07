@@ -137,6 +137,23 @@ export const EDITABLE_STATUSES: Array<typeof caseStatusEnum.enumValues[number]> 
   'scan_not_verified',
 ]
 
+/**
+ * Statuses a case may NOT be deleted in, for ANY role (admin included):
+ *  - approved, the milling stages after it, and delivered: billable work, deleting would lose revenue and analytics;
+ *  - submitted_to_client: the lab is reviewing it and the auto-approve clock is running.
+ * Cancel the case instead (it keeps the history). Clients are additionally limited to EDITABLE_STATUSES.
+ */
+export const NON_DELETABLE_STATUSES: Array<typeof caseStatusEnum.enumValues[number]> = [
+  'submitted_to_client',
+  'approved',
+  'ready_for_milling',
+  'milling_in_progress',
+  'milling_qc',
+  'packaging',
+  'dispatched',
+  'delivered',
+]
+
 export type CaseTimelineEvent = {
   id: string
   action: string
@@ -209,6 +226,10 @@ export const cases = pgTable('cases', {
   updatedAtIdx: index('cases_updated_at_idx').on(table.updatedAt),
   designerIdIdx: index('cases_designer_id_idx').on(table.designerId),
   qcIdIdx: index('cases_qc_id_idx').on(table.qcId),
+  // File ownership lookups by exact URL (lib/storage-access.ts, migration 0060)
+  outputFileHashIdx: index('cases_output_file_hash_idx').using('hash', table.outputFile),
+  previewFileHashIdx: index('cases_preview_file_hash_idx').using('hash', table.previewFile),
+  teethLibraryFileUrlHashIdx: index('cases_teeth_library_file_url_hash_idx').using('hash', table.teethLibraryFileUrl),
 }))
 
 export const caseMessages = pgTable('case_messages', {
@@ -232,6 +253,7 @@ export const caseFiles = pgTable('case_files', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 }, (table) => ({
   caseIdIdx: index('case_files_case_id_idx').on(table.caseId),
+  fileUrlHashIdx: index('case_files_file_url_hash_idx').using('hash', table.fileUrl), // migration 0060
   // Backs the case-list Universal Search's `lower(file_name) LIKE '%term%'`
   // full/partial file-name match — see migration 0052. Requires pg_trgm.
   fileNameTrgmIdx: index('case_files_file_name_trgm_idx').using(
@@ -254,6 +276,7 @@ export const casePreviewFiles = pgTable('case_preview_files', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 }, (table) => ({
   caseIdIdx: index('case_preview_files_case_id_idx').on(table.caseId),
+  fileUrlHashIdx: index('case_preview_files_file_url_hash_idx').using('hash', table.fileUrl), // migration 0060
 }))
 
 // Reference images uploaded by the client/lab at case-creation time (up to
@@ -272,6 +295,7 @@ export const caseReferenceFiles = pgTable('case_reference_files', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 }, (table) => ({
   caseIdIdx: index('case_reference_files_case_id_idx').on(table.caseId),
+  fileUrlHashIdx: index('case_reference_files_file_url_hash_idx').using('hash', table.fileUrl), // migration 0060
 }))
 
 // Images explaining why a case was put on hold (hold_images-plan.md). Its own
@@ -291,6 +315,7 @@ export const caseHoldFiles = pgTable('case_hold_files', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 }, (table) => ({
   caseIdIdx: index('case_hold_files_case_id_idx').on(table.caseId),
+  fileUrlHashIdx: index('case_hold_files_file_url_hash_idx').using('hash', table.fileUrl), // migration 0060
 }))
 
 export type Case = typeof cases.$inferSelect

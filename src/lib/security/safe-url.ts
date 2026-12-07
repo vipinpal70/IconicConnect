@@ -1,4 +1,5 @@
 import { keyFromProxyUrl } from '@/src/lib/r2-objects'
+import { isCaseFileKey } from './storage-rules'
 
 /**
  * Stored file URLs are rendered into <a href>/<iframe src>/<img src> and (for bulk download)
@@ -6,7 +7,7 @@ import { keyFromProxyUrl } from '@/src/lib/r2-objects'
  *
  * Accepted:
  *   1. Our auth-gated proxy URL:  /api/cases/files?labName=…&fileName=…
- *      (optionally pinned to the expected lab so one lab can't point at another lab's objects)
+ *      (whether a lab may use that file is a separate check: labCanUseFileUrl in lib/storage-access.ts)
  *   2. Our own Supabase Storage public URL (legacy uploads)
  * Everything else (javascript:, data:, other hosts, internal addresses) is rejected.
  */
@@ -28,16 +29,13 @@ export function isOurSupabaseStorageUrl(url: string): boolean {
   }
 }
 
-export function isSafeStoredFileUrl(url: unknown, opts: { expectedLabName?: string } = {}): url is string {
+export function isSafeStoredFileUrl(url: unknown): url is string {
   if (typeof url !== 'string' || url.length === 0 || url.length > 2048) return false
   if (url.startsWith('/')) {
+    // The whole path, not just its end: "//other.site/api/cases/files?…" is a link to another website
+    if (!url.startsWith('/api/cases/files?')) return false
     const key = keyFromProxyUrl(url)
-    if (!key) return false
-    if (opts.expectedLabName !== undefined) {
-      const labName = new URLSearchParams(url.slice(url.indexOf('?') + 1)).get('labName')
-      if (labName !== opts.expectedLabName) return false
-    }
-    return true
+    return key !== null && isCaseFileKey(key)
   }
   return isOurSupabaseStorageUrl(url)
 }

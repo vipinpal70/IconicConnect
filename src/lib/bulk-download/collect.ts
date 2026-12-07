@@ -8,6 +8,7 @@ import {
 } from '@/src/db/schema/case'
 import { profiles } from '@/src/db/schema/profile'
 import { keyFromProxyUrl } from '@/src/lib/r2-objects'
+import { isCaseFileKey } from '@/src/lib/security/storage-rules'
 import { fileNameFromUrl, sanitizeSegment } from './names'
 import type { CaseRow } from './access'
 import type { InternalInclude, SkippedItem, SourceRef, ZipEntryPlan } from './types'
@@ -22,7 +23,7 @@ const NON_LAB_UPLOADER_ROLES = [
 export function resolveSource(url: string | null | undefined): SourceRef | null {
   if (!url) return null
   const key = keyFromProxyUrl(url)
-  if (key) return { kind: 'r2', key }
+  if (key) return isCaseFileKey(key) ? { kind: 'r2', key } : null // never system folders (backups, contracts…)
   // Legacy uploads only: our own Supabase Storage host. Any other absolute URL is refused — the value is
   // client-controllable, so fetching it server-side would be an SSRF.
   if (isOurSupabaseStorageUrl(url)) return { kind: 'http', url }

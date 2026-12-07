@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logAuthEvent } from '@/src/lib/auth/audit'
 import { eq } from 'drizzle-orm'
 import { db } from '@/src/db'
 import { profiles } from '@/src/db/schema/profile'
@@ -6,6 +7,7 @@ import { createClient } from '@/src/lib/supabase/server'
 import { getCachedData, setCachedData, deleteCachedData } from '@/src/lib/redis-cache'
 import { logActivity } from '@/src/lib/activity-log'
 import { deleteClientCompletely } from '@/src/lib/admin/delete-client'
+import { revokeAccess } from '@/src/lib/auth/auth-service'
 
 const CLIENT_TTL = 3600 // 1 hour
 const clientKey = (id: string) => `client:${id}`
@@ -114,6 +116,26 @@ export async function PATCH(
       .returning()
 
     await invalidateClientCaches(id)
+
+    // Sign out the owner and every sub-user on every device. Repeating the request is safe and revokes again.
+    if (updates.status === 'inactive') {
+      try {
+        await revokeAccess(id)
+      } catch (err) {
+        console.error('[admin/clients/[id] PATCH] session revoke failed', err)
+        return NextResponse.json(
+          { error: 'The client was deactivated, but people already signed in could not be signed out. Please try again.' },
+          { status: 503 },
+        )
+      }
+    }
+
+    if (updates.status !== undefined && updates.status !== client.status) {
+      logAuthEvent({
+        event: 'role_changed', userId: id, actorId: auth.profile.id, email: client.email, headers: req.headers,
+        details: { changes: { status: { from: client.status, to: updates.status } }, sessionsRevoked: updates.status === 'inactive' },
+      })
+    }
 
     if (updates.status !== undefined) {
       await logActivity({

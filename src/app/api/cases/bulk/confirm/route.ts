@@ -12,7 +12,7 @@ import { notifyCaseStatusChanged } from '@/src/lib/notifications/notification-di
 import { NotificationService } from '@/src/lib/notifications/notification-service';
 import { NotificationType } from '@/src/lib/notifications/notification-events';
 import { invalidateCasesCache, deleteCachedData } from '@/src/lib/redis-cache';
-import { getProfileLabName } from '@/src/lib/profile-utils';
+import { storageFolder } from '@/src/lib/security/storage-rules';
 
 /**
  * Bulk confirm — attach each staged output file to its matched case and advance the case.
@@ -156,9 +156,10 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        const client = await db.select({ labName: profiles.labName, fullName: profiles.fullName, email: profiles.email }).from(profiles)
+        const client = await db.select({ id: profiles.id, role: profiles.role, labName: profiles.labName }).from(profiles)
           .where(eq(profiles.id, caseRecord.clientId)).limit(1).then(r => r[0]);
-        const labName = getProfileLabName(client);
+        if (!client) throw new Error('Client not found for this case');
+        const labName = storageFolder(client);
 
         // Move the staged object into the client-visible namespace so the download proxy
         // (/api/cases/files, which only serves objects under the client's labName) can read it.

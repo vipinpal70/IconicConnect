@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logAuthEvent } from '@/src/lib/auth/audit'
 import { randomUUID } from 'node:crypto'
 import { db } from '@/src/db'
 import { profiles } from '@/src/db/schema'
@@ -9,17 +10,14 @@ import { deleteCachedData } from '@/src/lib/redis-cache'
 import { logActivity } from '@/src/lib/activity-log'
 import type { ServiceType } from '@/src/lib/case-status-mapping'
 import { escapeHtml } from '@/src/lib/security/html'
+import { isLabFolderName } from '@/src/lib/security/storage-rules'
+import { isUniqueViolation } from '@/src/lib/db-errors'
 import { sql } from 'drizzle-orm'
 import { hashPassword } from '@/src/lib/auth/password-hash'
 
 const VALID_SERVICE_TYPES: ServiceType[] = ['design_only', 'design_milling', 'milling_only']
 
 const clip = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
-
-function getDatabaseErrorCode(error: unknown): string | undefined {
-  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined
-  return typeof error.code === 'string' ? error.code : undefined
-}
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null)
@@ -63,7 +61,13 @@ export async function POST(req: NextRequest) {
 
     // Lab name doubles as the storage folder (labName/fileName in R2) — two labs sharing one name would
     // share files. Reject a name that's already taken (case-insensitive, same fallback chain as the folder).
-    const folderName = body.labName || body.fullName || String(body.email)
+    const folderName = String(body.labName || body.fullName || '').trim()
+    if (!folderName) {
+      return NextResponse.json({ error: 'A lab name or full name is required' }, { status: 400 })
+    }
+    if (!isLabFolderName(folderName)) {
+      return NextResponse.json({ error: 'This lab name cannot be used. Please choose another name without / or \\.' }, { status: 400 })
+    }
     const [nameTaken] = await db.select({ id: profiles.id }).from(profiles).where(
       sql`lower(coalesce(nullif(trim(${profiles.labName}), ''), nullif(trim(${profiles.fullName}), ''), ${profiles.email})) = lower(${folderName})`
     ).limit(1)
@@ -103,7 +107,7 @@ export async function POST(req: NextRequest) {
           fullName: body.fullName || null,
           title: body.title || null,
           phone: body.phone || null,
-          labName: body.labName?.trim() || body.fullName?.trim() || null,
+          labName: folderName,
           postalCode: body.postalCode || null,
           city: body.city || null,
           state: body.state || null,
@@ -113,11 +117,13 @@ export async function POST(req: NextRequest) {
       })
     } catch (dbError) {
       console.error('[sign-up] profile insert failed', dbError)
-      if (getDatabaseErrorCode(dbError) === '23505') {
+      if (isUniqueViolation(dbError)) {
         return NextResponse.json({ error: 'An account with this email already exists. Please sign in instead.' }, { status: 409 })
       }
       return NextResponse.json({ error: 'Failed to save profile' }, { status: 500 })
     }
+
+    logAuthEvent({ event: 'account_created', userId: body.id, email: body.email, headers: req.headers, details: { via: 'signup' } })
 
     // Automatically ensure default catalog exists and seed the client's allocated price list
     await handleProfileCreated(body.id, 'client').catch((err) =>

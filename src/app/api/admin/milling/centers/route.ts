@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logAuthEvent } from '@/src/lib/auth/audit'
 import { db } from '@/src/db'
 import { millingCenters } from '@/src/db/schema/milling'
 import { desc } from 'drizzle-orm'
@@ -90,6 +91,7 @@ export async function POST(req: NextRequest) {
         })
         user = result.user
         emailQueued = result.emailQueued
+        logAuthEvent({ event: 'account_created', userId: result.user.id, actorId: auth.profile.id, email, headers: req.headers, details: { via: 'milling', role: 'milling_admin' } })
       } catch (err) {
         userError = err instanceof Error ? err.message : 'Failed to create login'
         console.error('[admin/milling/centers POST] createMillingUser failed', err)

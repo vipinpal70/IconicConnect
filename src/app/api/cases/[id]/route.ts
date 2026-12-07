@@ -2,7 +2,7 @@ import { caseBulkDownloads } from '@/src/db/schema/bulk-download';
 import { isSafeStoredFileUrl } from '@/src/lib/security/safe-url';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/src/db';
-import { cases, EDITABLE_STATUSES, caseMessages, caseFiles, caseHoldFiles } from '@/src/db/schema/case';
+import { cases, EDITABLE_STATUSES, NON_DELETABLE_STATUSES, caseMessages, caseFiles, caseHoldFiles } from '@/src/db/schema/case';
 import { profiles } from '@/src/db/schema/profile';
 import { createClient } from '@/src/lib/supabase/server';
 import { eq, and, or, like, sql } from 'drizzle-orm';
@@ -882,6 +882,17 @@ export async function DELETE(
       if (!EDITABLE_STATUSES.includes(caseRecord.status as typeof EDITABLE_STATUSES[number])) {
         return NextResponse.json({ error: 'Forbidden: Cannot delete case once work has started' }, { status: 403 });
       }
+    }
+
+    // Billable / in-client-review cases are never deletable (any role): cancel them instead.
+    if (NON_DELETABLE_STATUSES.includes(caseRecord.status as typeof NON_DELETABLE_STATUSES[number])) {
+      return NextResponse.json({
+        error: caseRecord.status === 'submitted_to_client'
+          ? 'This case is waiting for the client\'s approval and cannot be deleted. Cancel it instead.'
+          : 'Approved, in-production and delivered cases are part of billing and cannot be deleted.',
+        code: 'case_not_deletable',
+        status: caseRecord.status,
+      }, { status: 409 });
     }
 
     // Log deletion activity first, but do NOT link to caseId to avoid constraint violations after deletion

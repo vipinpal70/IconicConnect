@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logAuthEvent } from '@/src/lib/auth/audit'
 import { createHash } from 'node:crypto'
 import { and, eq, gt, isNull, sql } from 'drizzle-orm'
 import { db } from '@/src/db'
@@ -85,6 +86,7 @@ export async function POST(req: NextRequest) {
     if (!activated) {
       return NextResponse.json({ error: 'Invalid or expired verification token' }, { status: 401 })
     }
+    logAuthEvent({ event: 'account_activated', userId: credential.userId, email, headers: req.headers })
     return NextResponse.json({ success: true })
   } catch (error) {
     console.error('[api/admin/activate POST]', error)

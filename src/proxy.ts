@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { db } from '@/src/db'
 import { profiles } from '@/src/db/schema/profile'
 import { eq } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 
 import { VERIFIED_USER_HEADER } from '@/src/lib/auth/request-user'
 import { SESSION_COOKIE, getSession } from '@/src/lib/auth/session'
@@ -19,6 +20,7 @@ const GATE_TTL_MS = 15_000
 const GATE_MAX_ENTRIES = 5_000
 type GateProfile = { role: string | undefined; createdBy: string | null | undefined; status: string | undefined }
 const gateCache = new Map<string, { value: GateProfile; expires: number }>()
+const labProfile = alias(profiles, 'lab')
 
 async function getGateProfile(userId: string): Promise<GateProfile> {
   const now = Date.now()
@@ -26,11 +28,16 @@ async function getGateProfile(userId: string): Promise<GateProfile> {
   if (hit && hit.expires > now) return hit.value
 
   const [row] = await db
-    .select({ role: profiles.role, createdBy: profiles.createdBy, status: profiles.status })
+    .select({ role: profiles.role, createdBy: profiles.createdBy, status: profiles.status, labStatus: labProfile.status })
     .from(profiles)
+    .leftJoin(labProfile, eq(labProfile.id, profiles.createdBy))
     .where(eq(profiles.id, userId))
     .limit(1)
-  const value: GateProfile = { role: row?.role, createdBy: row?.createdBy, status: row?.status }
+  // A sub-user can only work while their lab is active, too.
+  const status = row?.role === 'subuser' && row.status === 'active' && row.labStatus !== 'active'
+    ? (row.labStatus ?? 'inactive')
+    : row?.status
+  const value: GateProfile = { role: row?.role, createdBy: row?.createdBy, status }
 
   if (gateCache.size >= GATE_MAX_ENTRIES) {
     for (const [k, v] of gateCache) if (v.expires <= now) gateCache.delete(k)
@@ -260,6 +267,7 @@ function isAllowedPath(role: string | undefined, pathname: string, createdBy: st
         pathname.startsWith('/cases') ||
         pathname.startsWith('/case') ||
         pathname.startsWith('/analytics') ||
+        pathname === '/support' ||
         pathname.startsWith('/admin/support') ||
         pathname.startsWith('/api/admin/support') ||
         pathname.startsWith('/api/admin/members') ||
@@ -275,6 +283,7 @@ function isAllowedPath(role: string | undefined, pathname: string, createdBy: st
         pathname.startsWith('/cases') ||
         pathname.startsWith('/case') ||
         pathname.startsWith('/analytics') ||
+        pathname === '/support' ||
         pathname.startsWith('/admin/support') ||
         pathname.startsWith('/api/admin/support') ||
         pathname.startsWith('/api/admin/members') ||

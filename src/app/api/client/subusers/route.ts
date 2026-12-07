@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logAuthEvent } from '@/src/lib/auth/audit'
 import { createClient } from '@/src/lib/supabase/server'
 import { db } from '@/src/db'
 import { profiles } from '@/src/db/schema/profile'
@@ -80,6 +81,8 @@ export async function POST(req: NextRequest) {
       role: newSubUser.title || 'Coordinator',
       password: newSubUser.password || '••••••••',
     }
+
+    logAuthEvent({ event: 'account_created', userId: newSubUser.id, actorId: profile.id, email: newSubUser.email, headers: req.headers, details: { via: 'subuser' } })
 
     await logActivity({
       actor: profile,

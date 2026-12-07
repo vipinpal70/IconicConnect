@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/src/db';
-import { profiles, subUsers } from '@/src/db/schema/profile';
+import { profiles } from '@/src/db/schema/profile';
 import { createClient } from '@/src/lib/supabase/server';
 import { eq } from 'drizzle-orm';
 import { isValidRoleForType } from '@/src/lib/auth/role';
 import { GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { r2, R2_BUCKET } from '@/src/lib/r2';
-import { getProfileLabName } from '@/src/lib/profile-utils';
+import { keyRecords, labCanUseKey, labOf } from '@/src/lib/storage-access';
+import { isCaseFileKey } from '@/src/lib/security/storage-rules';
 
 function objectKey(labName: string, fileName: string) {
   return `${labName}/${fileName}`;
@@ -37,6 +38,13 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Missing or invalid parameters' }, { status: 400 });
     }
 
+    // System folders (database backups, staged uploads, support files, milling contracts) are off limits to
+    // everyone here, staff too.
+    const key = objectKey(labName, fileName);
+    if (!isCaseFileKey(key)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     // Role-based security check
     let allowed = false;
 
@@ -47,35 +55,14 @@ export async function GET(req: NextRequest) {
       profile.role === 'account_manager'
     ) {
       allowed = true;
-    } else if (profile.role === 'client') {
-      const clientLab = getProfileLabName(profile);
-      if (
-        profile.labName === labName ||
-        clientLab === labName
-      ) {
-        allowed = true;
-      }
-    } else if (profile.role === 'subuser') {
-      const subUserRecord = await db.select().from(subUsers).where(eq(subUsers.id, profile.id)).limit(1);
-      if (subUserRecord.length) {
-        const parentClient = await db.select().from(profiles).where(eq(profiles.id, subUserRecord[0].clientId)).limit(1).then(res => res[0]);
-        if (parentClient) {
-          const parentLab = getProfileLabName(parentClient);
-          if (
-            parentClient.labName === labName ||
-            parentLab === labName
-          ) {
-            allowed = true;
-          }
-        }
-      }
+    } else {
+      const lab = await labOf(profile);
+      allowed = lab !== null && (await labCanUseKey(lab, key));
     }
 
     if (!allowed) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
-
-    const key = objectKey(labName, fileName);
 
     // Optional direct-to-R2 delivery (R2_DIRECT_DOWNLOADS=true): after the authorization above, redirect to a
     // short-lived presigned URL so the bytes go Cloudflare → browser instead of R2 → this server → nginx →
@@ -177,6 +164,13 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'Missing or invalid parameters' }, { status: 400 });
     }
 
+    // System folders (database backups, staged uploads, support files, milling contracts) are off limits to
+    // everyone here, staff too.
+    const key = objectKey(labName, fileName);
+    if (!isCaseFileKey(key)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     // Role-based security check
     let allowed = false;
 
@@ -186,35 +180,22 @@ export async function DELETE(req: NextRequest) {
       profile.role === 'designer'
     ) {
       allowed = true;
-    } else if (profile.role === 'client') {
-      const clientLab = getProfileLabName(profile);
-      if (
-        profile.labName === labName ||
-        clientLab === labName
-      ) {
-        allowed = true;
-      }
-    } else if (profile.role === 'subuser') {
-      const subUserRecord = await db.select().from(subUsers).where(eq(subUsers.id, profile.id)).limit(1);
-      if (subUserRecord.length) {
-        const parentClient = await db.select().from(profiles).where(eq(profiles.id, subUserRecord[0].clientId)).limit(1).then(res => res[0]);
-        if (parentClient) {
-          const parentLab = getProfileLabName(parentClient);
-          if (
-            parentClient.labName === labName ||
-            parentLab === labName
-          ) {
-            allowed = true;
-          }
-        }
-      }
+    } else {
+      const lab = await labOf(profile);
+      allowed = lab !== null && (await labCanUseKey(lab, key));
     }
 
     if (!allowed) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    const key = objectKey(labName, fileName);
+    // This endpoint only discards an upload the user just made and then removed (before saving the case).
+    // Anything a case, chat message or other record still points at must never be deleted here: older
+    // uploads share flat `<lab>/<name>` keys, so a same-named file of another case would otherwise vanish.
+    // Records are removed through their own endpoints; the orphan sweep reclaims their objects.
+    if ((await keyRecords(key)).length > 0) {
+      return NextResponse.json({ error: 'File is in use and cannot be deleted here' }, { status: 409 });
+    }
 
     // DeleteObject is idempotent on R2 — it succeeds whether or not the key exists.
     await r2.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: key }));

@@ -386,6 +386,20 @@
       "when": 1793040100000,
       "tag": "0059_auth_recovery_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1793040200000,
+      "tag": "0060_file_url_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1793040300000,
+      "tag": "0061_auth_audit_log",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,5 @@
 import { validatePasswordStrength } from '@/src/lib/security/password'
+import { logAuthEvent } from '@/src/lib/auth/audit'
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/src/db';
 import { profiles } from '@/src/db/schema/profile';
@@ -88,6 +89,8 @@ export async function POST(req: NextRequest) {
       phone,
       actor: actorProfile,
     });
+
+    logAuthEvent({ event: 'account_created', userId: user.id, actorId: actorProfile.id, email, headers: req.headers, details: { via: 'milling', role } });
 
     return NextResponse.json({ success: true, user, emailQueued });
   } catch (error) {

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { logAuthEvent } from '@/src/lib/auth/audit'
 import { db } from '@/src/db';
 import { profiles } from '@/src/db/schema/profile';
 import { supabaseAdmin } from '@/src/lib/supabase/admin';
@@ -7,6 +8,7 @@ import { eq } from 'drizzle-orm';
 import { logActivity } from '@/src/lib/activity-log';
 import { parseStoredPhone, validateNationalPhone } from '@/src/lib/phone';
 import { deleteCachedData } from '@/src/lib/redis-cache';
+import { revokeAccess } from '@/src/lib/auth/auth-service';
 
 type MemberUpdateData = {
   fullName?: string
@@ -91,7 +93,8 @@ export async function PATCH(
     const body = await req.json();
     const { fullName, role, status, phone, title, userType } = body;
     const parsedPhone = parseStoredPhone(phone)
-    const phoneError = validateNationalPhone(parsedPhone.countryCode, parsedPhone.nationalNumber)
+    // Only when a phone is sent: the team page's on/off switch sends just the status
+    const phoneError = phone === undefined ? null : validateNationalPhone(parsedPhone.countryCode, parsedPhone.nationalNumber)
 
     if (phoneError) {
       return NextResponse.json({ error: phoneError }, { status: 400 })
@@ -118,6 +121,18 @@ export async function PATCH(
     await db.update(profiles)
       .set(updateData)
       .where(eq(profiles.id, id));
+
+    // Status or role changed: sign them out everywhere so old sessions can't come back with the old access
+    if (
+      (updateData.status && updateData.status !== existingProfile?.status) ||
+      (updateData.role && updateData.role !== existingProfile?.role)
+    ) {
+      await revokeAccess(id).catch((e) => console.error('[members PATCH] session revoke failed', e));
+      const changes: Record<string, { from: string | null; to: string | null }> = {};
+      if (updateData.status && updateData.status !== existingProfile?.status) changes.status = { from: existingProfile?.status ?? null, to: updateData.status };
+      if (updateData.role && updateData.role !== existingProfile?.role) changes.role = { from: existingProfile?.role ?? null, to: updateData.role };
+      logAuthEvent({ event: 'role_changed', userId: id, actorId: user.id, email: existingProfile?.email ?? null, headers: req.headers, details: { changes, sessionsRevoked: true } });
+    }
 
     // Check for approval (status changed from pending/inactive to active)
     if (isAdmin && status === 'active' && existingProfile?.status !== 'active') {
@@ -223,6 +238,7 @@ export async function DELETE(
     if (authError) {
       return NextResponse.json({ error: authError.message }, { status: 400 });
     }
+    logAuthEvent({ event: 'account_deleted', userId: null, actorId: user.id, email: existingProfile?.email ?? null, headers: req.headers, details: { role: existingProfile?.role ?? null } });
 
     await logActivity({
       actor: actorProfile,

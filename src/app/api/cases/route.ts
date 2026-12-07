@@ -1,7 +1,6 @@
 import { getRequestUser } from '@/src/lib/auth/request-user';
 import { stripStaffOnlyCaseFields } from '@/src/lib/case-access';
 import { getLatestCompleted } from '@/src/lib/bulk-download/tracking';
-import { isSafeStoredFileUrl } from '@/src/lib/security/safe-url';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/src/db';
 import { cases, caseFiles, caseReferenceFiles, CASE_STATUS_TO_LIFECYCLE_STEP, CLIENT_STATUS_LABELS, caseStatusEnum, serviceTypeEnum } from '@/src/db/schema/case';
@@ -16,7 +15,8 @@ import { getCasesChatMetadata } from '@/src/lib/chat';
 import { invalidateCasesCache, getCachedData, setCachedData } from '@/src/lib/redis-cache';
 import { parseCatalogServiceType, getPriceListForClient, type CatalogServiceType, type PriceListEntryFull } from '@/src/lib/price-list';
 import { getRequiredServiceSelections } from '@/src/lib/case-hierarchy';
-import { getProfileLabName } from '@/src/lib/profile-utils';
+import { labCanUseFileUrl } from '@/src/lib/storage-access';
+import { storageFolder } from '@/src/lib/security/storage-rules';
 import { resolveDuplicates, normalizeCaseFileName, type ActiveCaseKey } from '@/src/lib/case-duplicate';
 
 const CASES_LIST_TTL = 300 // 5 minutes
@@ -261,7 +261,7 @@ export async function POST(req: NextRequest) {
     if (!clientProfile || clientProfile.role !== 'client') {
       return NextResponse.json({ error: 'Client not found' }, { status: 404 });
     }
-    const labName = getProfileLabName(clientProfile);
+    const labName = storageFolder(clientProfile);
     const enabledServiceTypes = clientProfile?.enabledServiceTypes ?? ['design_only'];
     const modelOnlyLab = clientProfile?.modelOnlyLab ?? false;
 
@@ -307,14 +307,15 @@ export async function POST(req: NextRequest) {
       }
 
       // Stored file URLs are rendered into links/iframes and fetched server-side later — only accept our own
-      // proxy URLs for THIS client's lab (or our Supabase storage), never arbitrary schemes/hosts/labs.
+      // proxy URLs to files THIS client's lab may use (or our Supabase storage), never arbitrary schemes/hosts/labs.
       const submittedUrls: unknown[] = [
         caseData.uploadedFile?.fileUrl,
         ...(Array.isArray(caseData.uploadedFiles) ? caseData.uploadedFiles.map((f) => f?.fileUrl) : []),
         ...(Array.isArray(caseData.referenceImages) ? caseData.referenceImages.map((f) => f?.fileUrl) : []),
         ...(caseData.teethLibraryFileUrl ? [caseData.teethLibraryFileUrl] : []),
       ].filter((u) => u !== undefined);
-      if (submittedUrls.some((u) => !isSafeStoredFileUrl(u, { expectedLabName: labName }))) {
+      const usable = await Promise.all(submittedUrls.map((u) => labCanUseFileUrl(clientProfile, u)));
+      if (usable.includes(false)) {
         return NextResponse.json({ error: 'Invalid file reference. Please re-upload the file.' }, { status: 400 });
       }
       const subTypeDataForCheck = (caseData.subTypeData as { caseType?: unknown; caseType1?: unknown; teeth?: unknown; die?: unknown; modelRequired?: unknown } | undefined) || {};
@@ -579,7 +580,7 @@ export async function GET(req: NextRequest) {
     // Cache key (role + page + resolved limit)
     const casesCacheKey = isAdmin
       ? `cases:list:admin:p${page}:l${limit}`
-      : `cases:list:client:${cacheClientId}:p${page}:l${limit}`
+      : `cases:list:client:${cacheClientId}:v2:p${page}:l${limit}` // v2: older lists could hold a staff email
 
     // Filtered views bypass the list cache — one entry per filter combination
     // would flood Redis and slip past invalidateCasesCache().
@@ -698,7 +699,8 @@ export async function GET(req: NextRequest) {
 
     const designersMap = new Map<string, string>();
     designersProfiles.forEach(p => {
-      designersMap.set(p.id, p.fullName || p.email);
+      // This list also goes to labs: never show them a staff email
+      designersMap.set(p.id, p.fullName?.trim() || (isAdmin ? p.email : 'Designer'));
     });
 
     const clientsMap = new Map<string, string>();

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isUniqueViolation } from '@/src/lib/db-errors'
 import { eq } from 'drizzle-orm'
 import { db } from '@/src/db'
 import { authCredentials } from '@/src/db/schema/auth-credentials'
@@ -14,12 +15,7 @@ type AdminUser = {
 type AdminError = { message: string }
 
 function getErrorMessage(error: unknown): string {
-  if (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    error.code === '23505'
-  ) {
+  if (isUniqueViolation(error)) {
     return 'An account with this email already exists.'
   }
   if (error instanceof Error) return error.message

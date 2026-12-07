@@ -5,6 +5,7 @@ import { profiles } from '@/src/db/schema/profile';
 import { authCredentials, authRecoveryTokens } from '@/src/db/schema';
 import { eq, ilike } from 'drizzle-orm';
 import { escapeHtml } from '@/src/lib/security/html';
+import { logAuthEvent } from '@/src/lib/auth/audit';
 
 export async function POST(req: NextRequest) {
   try {
@@ -23,6 +24,7 @@ export async function POST(req: NextRequest) {
       userId: authCredentials.userId,
     }).from(authCredentials).where(ilike(authCredentials.email, email)).limit(1);
 
+    logAuthEvent({ event: 'pw_reset_requested', userId: credential?.userId ?? null, email, headers: req.headers, details: { known: Boolean(profile && credential) } });
     if (!profile || !credential) {
       // Identical response whether or not the account exists — no email enumeration.
       return NextResponse.json(GENERIC_OK);
