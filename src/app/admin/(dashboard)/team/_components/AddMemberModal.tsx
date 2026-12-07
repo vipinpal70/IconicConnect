@@ -5,6 +5,7 @@ import { useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { UserPlus, Mail, Shield, Copy, CheckCircle2, RefreshCw, X, KeyRound, AlertTriangle } from "lucide-react"
 import { toast } from "sonner"
+import { COUNTRY_CODES, formatPhoneForStorage, validateNationalPhone } from "@/src/lib/phone"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/src/components/ui/dialog"
 import { Button } from "@/src/components/ui/button"
 import { Input } from "@/src/components/ui/input"
@@ -29,10 +30,12 @@ export function AddMemberModal({ open, onOpenChange }: AddMemberModalProps) {
   const [formData, setFormData] = useState({
     fullName: '',
     email: '',
+    phone: '',
     password: '',
     role: '',
     userType: '', // derived from role
   })
+  const [countryCode, setCountryCode] = useState('+91')
   const [generatedPass, setGeneratedPass] = useState<string | null>(null)
   const [emailFailed, setEmailFailed] = useState(false)
 
@@ -47,7 +50,10 @@ export function AddMemberModal({ open, onOpenChange }: AddMemberModalProps) {
       const res = await fetch('/api/admin/members', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
+        body: JSON.stringify({
+          ...data,
+          phone: data.phone ? formatPhoneForStorage(countryCode, data.phone) : undefined,
+        }),
       })
 
       if (!res.ok) {
@@ -84,6 +90,11 @@ export function AddMemberModal({ open, onOpenChange }: AddMemberModalProps) {
       toast.error('Please fill all fields')
       return
     }
+    const phoneError = formData.phone ? validateNationalPhone(countryCode, formData.phone) : null
+    if (phoneError) {
+      toast.error(phoneError)
+      return
+    }
     mutation.mutate(formData)
   }
 
@@ -93,7 +104,8 @@ export function AddMemberModal({ open, onOpenChange }: AddMemberModalProps) {
   }
 
   const resetForm = () => {
-    setFormData({ fullName: '', email: '', password: '', role: '', userType: '' })
+    setFormData({ fullName: '', email: '', phone: '', password: '', role: '', userType: '' })
+    setCountryCode('+91')
     setGeneratedPass(null)
     setEmailFailed(false)
     onOpenChange(false)
@@ -155,6 +167,33 @@ export function AddMemberModal({ open, onOpenChange }: AddMemberModalProps) {
                 onChange={e => setFormData(p => ({ ...p, email: e.target.value }))}
                 required
               />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="member-phone">Phone Number (optional)</Label>
+              <div className="flex gap-2">
+                <select
+                  aria-label="Country code"
+                  value={countryCode}
+                  onChange={e => setCountryCode(e.target.value)}
+                  className="px-3 border border-input rounded-md bg-background text-xs max-w-[110px]"
+                >
+                  {COUNTRY_CODES.map((entry) => (
+                    <option key={`${entry.code}-${entry.label}`} value={entry.code}>
+                      {entry.code} {entry.label}
+                    </option>
+                  ))}
+                </select>
+                <Input
+                  id="member-phone"
+                  type="tel"
+                  inputMode="numeric"
+                  className="flex-1"
+                  placeholder={countryCode === '+91' ? '10 digit mobile number' : 'Phone number'}
+                  maxLength={countryCode === '+91' ? 10 : 15}
+                  value={formData.phone}
+                  onChange={e => setFormData(p => ({ ...p, phone: e.target.value.replace(/\D/g, '') }))}
+                />
+              </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">

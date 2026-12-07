@@ -21,7 +21,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
-    const { clientId, plan } = await req.json()
+    const body = await req.json()
+    const clientId = body?.clientId
+    // The DB enum is 'Trial' | 'Onboarded'; accept either casing from clients and store the enum's own value.
+    const raw = typeof body?.plan === 'string' ? body.plan.trim().toLowerCase() : ''
+    const plan = raw === 'trial' ? 'Trial' : raw === 'onboarded' ? 'Onboarded' : raw
     if (!clientId || !plan) {
       return NextResponse.json({ error: 'Client ID and Plan are required' }, { status: 400 })
     }
@@ -65,7 +69,7 @@ export async function POST(req: NextRequest) {
     await Promise.all([
       deleteCachedData(`profile:${clientId}`),
       deleteCachedData(`client:${clientId}`),
-      deleteCachedData('clients:list'),
+      deleteCachedData('clients:list:v2'),
     ])
 
     await logActivity({

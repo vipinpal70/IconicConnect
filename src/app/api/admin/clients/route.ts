@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm'
 import { createClient } from '@/src/lib/supabase/server'
 import { getCachedData, setCachedData } from '@/src/lib/redis-cache'
 
-const CLIENTS_LIST_KEY = 'clients:list'
+const CLIENTS_LIST_KEY = 'clients:list:v2'
 const CLIENTS_LIST_TTL = 3600 // 1 hour
 
 export async function GET(req: NextRequest) {
@@ -23,6 +23,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
+    // Legacy full-list endpoint (billing / offers / cases pickers). The Clients page uses /api/admin/clients/list.
     // ?refresh=true bypasses Redis and re-populates it from a fresh DB read —
     // used by the admin UI's "hard refresh" button.
     const forceRefresh = new URL(req.url).searchParams.get('refresh') === 'true'

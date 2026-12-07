@@ -504,6 +504,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
+  const t0 = performance.now();
   try {
     const user = await getRequestUser();
 
@@ -513,6 +514,7 @@ export async function GET(req: NextRequest) {
 
     const profileResult = await db.select().from(profiles).where(eq(profiles.id, user.id)).limit(1);
     const profile = profileResult[0];
+    const tProfile = performance.now();
 
     if (!profile) {
       return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
@@ -523,12 +525,12 @@ export async function GET(req: NextRequest) {
     const isAdmin = isValidRoleForType('admin_portal', profile.role)
     const cacheClientId = profile.role === 'subuser' ? (profile.createdBy ?? profile.id) : profile.id
 
-    // Hard row ceiling — 300 for the admin console, 200 for the lab / ops
-    // portals — so neither the query nor the browser list can grow unbounded.
-    // The pages default to and page in CASES_PAGE_SIZE (100) rows.
-    const maxRows = isAdmin ? 300 : 200;
-    const limit = Math.min(Math.max(Number(searchParams.get('limit') || 100), 1), maxRows);
-    const page = Math.max(Number(searchParams.get('page') || 1), 1);
+    // Page-based loading with no overall cap: every page is `limit` rows (default 100, which is
+    // what all the cases pages request), `page` walks through the whole result set. One page is
+    // capped so a single request can't ask for the whole table.
+    const MAX_PAGE_SIZE = 500;
+    const limit = Math.min(Math.max(Math.floor(Number(searchParams.get('limit')) || 100), 1), MAX_PAGE_SIZE);
+    const page = Math.max(Math.floor(Number(searchParams.get('page')) || 1), 1);
     const offset = (page - 1) * limit;
 
     // ── Server-side list filters ────────────────────────────────────────────
@@ -579,15 +581,19 @@ export async function GET(req: NextRequest) {
 
     // Cache key (role + page + resolved limit)
     const casesCacheKey = isAdmin
-      ? `cases:list:admin:p${page}:l${limit}`
-      : `cases:list:client:${cacheClientId}:v2:p${page}:l${limit}` // v2: older lists could hold a staff email
+      ? `cases:list:admin:v2:p${page}:l${limit}` // v2: review-status order
+      : `cases:list:client:${cacheClientId}:v3:p${page}:l${limit}` // v3: review-status order; v2 hid staff emails
 
     // Filtered views bypass the list cache — one entry per filter combination
     // would flood Redis and slip past invalidateCasesCache().
     const cachedCases = hasFilters
       ? null
       : await getCachedData<{ data: unknown[]; hasMore: boolean }>(casesCacheKey)
-    if (cachedCases) return NextResponse.json(cachedCases)
+    if (cachedCases) {
+      return NextResponse.json(cachedCases, {
+        headers: { 'Server-Timing': `profile;dur=${Math.round(tProfile - t0)}, cache;dur=${Math.round(performance.now() - tProfile)}, hit;desc="redis"` },
+      })
+    }
 
     // Build the search predicate. The file-name and client-name matches are
     // resolved to id lists up front — each a single index-backed query (the
@@ -644,6 +650,12 @@ export async function GET(req: NextRequest) {
     ];
     const filterCondition = and(...filterParts);
 
+    // Rank the role-specific action status before pagination, preserving the
+    // existing newest-first order within each priority group.
+    const statusPriorityOrder = isAdmin
+      ? sql`CASE WHEN ${cases.status} = 'change_requested' THEN 0 ELSE 1 END`
+      : sql`CASE WHEN ${cases.status} = 'submitted_to_client' THEN 0 ELSE 1 END`;
+
     // Fetch one extra row to determine whether another page exists
     const fetchLimit = limit + 1;
 
@@ -652,24 +664,26 @@ export async function GET(req: NextRequest) {
     if (isAdmin) {
       results = await db.select(caseListSelection).from(cases)
         .where(filterCondition)
-        .orderBy(desc(cases.createdAt))
+        .orderBy(asc(statusPriorityOrder), desc(cases.createdAt), desc(cases.id))
         .limit(fetchLimit)
         .offset(offset);
     } else if (profile.role === 'client') {
       results = await db.select(caseListSelection).from(cases)
         .where(and(eq(cases.clientId, profile.id), filterCondition))
-        .orderBy(desc(cases.createdAt))
+        .orderBy(asc(statusPriorityOrder), desc(cases.createdAt), desc(cases.id))
         .limit(fetchLimit)
         .offset(offset);
     } else if (profile.role === 'subuser') {
       results = await db.select(caseListSelection).from(cases)
         .where(and(eq(cases.clientId, cacheClientId), filterCondition))
-        .orderBy(desc(cases.createdAt))
+        .orderBy(asc(statusPriorityOrder), desc(cases.createdAt), desc(cases.id))
         .limit(fetchLimit)
         .offset(offset);
     } else {
       return NextResponse.json({ error: 'Unauthorized role' }, { status: 403 });
     }
+
+    const tList = performance.now();
 
     // Determine hasMore before trimming the extra row
     const hasMore = results.length > limit;
@@ -683,17 +697,20 @@ export async function GET(req: NextRequest) {
 
     const [designersProfiles, clientsProfiles, chatMetadata, fileRows] = await Promise.all([
       designerIds.length > 0
-        ? db.select().from(profiles).where(inArray(profiles.id, designerIds))
+        ? db.select({ id: profiles.id, fullName: profiles.fullName, email: profiles.email })
+            .from(profiles).where(inArray(profiles.id, designerIds))
         : Promise.resolve([]),
       clientIds.length > 0
-        ? db.select().from(profiles).where(inArray(profiles.id, clientIds))
+        ? db.select({ id: profiles.id, labName: profiles.labName, fullName: profiles.fullName, email: profiles.email })
+            .from(profiles).where(inArray(profiles.id, clientIds))
         : Promise.resolve([]),
       getCasesChatMetadata(caseIds, profile.id),
       caseIds.length > 0
-        ? db.select({ caseId: caseFiles.caseId, fileName: caseFiles.fileName })
+        ? // One row per case (its first uploaded file) instead of every file of every case on the page.
+          db.selectDistinctOn([caseFiles.caseId], { caseId: caseFiles.caseId, fileName: caseFiles.fileName })
             .from(caseFiles)
             .where(inArray(caseFiles.caseId, caseIds))
-            .orderBy(asc(caseFiles.createdAt))
+            .orderBy(caseFiles.caseId, asc(caseFiles.createdAt))
         : Promise.resolve([]),
     ]);
 
@@ -736,7 +753,10 @@ export async function GET(req: NextRequest) {
 
     const payload = { data: mappedResults, hasMore }
     if (!hasFilters) await setCachedData(casesCacheKey, payload, CASES_LIST_TTL)
-    return NextResponse.json(payload);
+    const tEnd = performance.now();
+    const timing = `profile;dur=${Math.round(tProfile - t0)}, list;dur=${Math.round(tList - tProfile)}, enrich;dur=${Math.round(tEnd - tList)}, total;dur=${Math.round(tEnd - t0)}`;
+    if (tEnd - t0 > 1500) console.warn(`[perf] slow GET /api/cases ${timing}`);
+    return NextResponse.json(payload, { headers: { 'Server-Timing': timing } });
   } catch (error: unknown) {
     console.error('Get cases error:', error);
     return NextResponse.json({ error: getErrorMessage(error) }, { status: 500 });

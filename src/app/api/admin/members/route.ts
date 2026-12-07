@@ -9,6 +9,7 @@ import { escapeHtml } from '@/src/lib/security/html';
 import { validatePasswordStrength } from '@/src/lib/security/password';
 import { createClient } from '@/src/lib/supabase/server';
 import { eq, desc } from 'drizzle-orm';
+import { parseStoredPhone, validateNationalPhone } from '@/src/lib/phone';
 import { logActivity } from '@/src/lib/activity-log';
 import { isValidRoleForType } from '@/src/lib/auth/role';
 import { NotificationService } from '@/src/lib/notifications/notification-service';
@@ -96,6 +97,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: passwordError }, { status: 400 });
     }
 
+    // Phone is optional when adding a member, but must be valid when given.
+    if (phone) {
+      const parsedPhone = parseStoredPhone(phone);
+      const phoneError = validateNationalPhone(parsedPhone.countryCode, parsedPhone.nationalNumber);
+      if (phoneError) {
+        return NextResponse.json({ error: phoneError }, { status: 400 });
+      }
+    }
+
     // 1. Create user in Supabase Auth
     const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
       email,
@@ -116,7 +126,7 @@ export async function POST(req: NextRequest) {
         fullName,
         role,
         userType,
-        phone,
+        phone: phone || null,
         status: 'active',
       });
     } catch (dbError: any) {
@@ -192,7 +202,7 @@ export async function POST(req: NextRequest) {
     });
 
     // Invalidate clients list so the next fetch reflects the new member
-    await deleteCachedData('clients:list').catch(() => {})
+    await deleteCachedData('clients:list:v2').catch(() => {})
 
     return NextResponse.json({ success: true, user: authData.user, emailQueued });
   } catch (error) {

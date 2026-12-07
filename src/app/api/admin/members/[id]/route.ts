@@ -7,7 +7,8 @@ import { createClient } from '@/src/lib/supabase/server';
 import { eq } from 'drizzle-orm';
 import { logActivity } from '@/src/lib/activity-log';
 import { parseStoredPhone, validateNationalPhone } from '@/src/lib/phone';
-import { deleteCachedData } from '@/src/lib/redis-cache';
+import { deleteCachedData, invalidateInvoiceCache } from '@/src/lib/redis-cache';
+import { invoices } from '@/src/db/schema/invoice';
 import { revokeAccess } from '@/src/lib/auth/auth-service';
 
 type MemberUpdateData = {
@@ -168,8 +169,25 @@ export async function PATCH(
     await Promise.all([
       deleteCachedData(`profile:${id}`),
       deleteCachedData(`client:${id}`),
-      deleteCachedData('clients:list'),
+      deleteCachedData('clients:list:v2'),
     ])
+
+    // Cached invoices and billing pages hold a copy of the client's name and phone.
+    const contactChanged =
+      (fullName !== undefined && fullName !== existingProfile?.fullName) ||
+      (phone !== undefined && phone !== existingProfile?.phone);
+    if (existingProfile?.role === 'client' && contactChanged) {
+      // The profile is already saved: a cache problem must not report the save as failed.
+      try {
+        const clientInvoices = await db.select({ id: invoices.id }).from(invoices).where(eq(invoices.clientId, id));
+        await Promise.all([
+          invalidateInvoiceCache(id),
+          ...clientInvoices.map((inv) => deleteCachedData(`invoice:${inv.id}`)),
+        ]);
+      } catch (cacheError) {
+        console.error('[members PATCH] invoice cache refresh failed', cacheError);
+      }
+    }
 
     await logActivity({
       actor: currentProfile,
@@ -258,7 +276,7 @@ export async function DELETE(
     await Promise.all([
       deleteCachedData(`profile:${id}`),
       deleteCachedData(`client:${id}`),
-      deleteCachedData('clients:list'),
+      deleteCachedData('clients:list:v2'),
     ])
 
     return NextResponse.json({ success: true });

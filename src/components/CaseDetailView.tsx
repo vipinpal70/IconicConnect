@@ -1167,19 +1167,18 @@ export function CaseDetailView({
 									<DetailRow
 										label="Designer"
 										value={
-											caseRecord.designerName || caseRecord.designerId || "—"
+											caseRecord.designerName || (caseRecord.designerId ? "Designer" : "—")
 										}
 									/>
 									<DetailRow
 										label="QC"
-										value={caseRecord.qcName || caseRecord.qcId || "—"}
+										value={caseRecord.qcName || (caseRecord.qcId ? "QC" : "—")}
 									/>
 									<DetailRow
 										label="Account Manager"
 										value={
 											caseRecord.accountManagerName ||
-											caseRecord.accountManagerId ||
-											"—"
+											(caseRecord.accountManagerId ? "Account Manager" : "—")
 										}
 									/>
 									<DetailRow
@@ -1568,7 +1567,9 @@ export function CaseDetailView({
 																				/>
 																			) : (
 																				<iframe
-																					sandbox="allow-scripts"
+																					// allow-same-origin is safe only because HTML previews are redirected to R2's origin
+																					// (see /api/cases/files); exocad viewers crash without a real origin.
+																					sandbox="allow-scripts allow-same-origin"
 																					src={activeFile.fileUrl}
 																					className="w-full h-[500px] border-none bg-white"
 																					title={activeFile.fileName}

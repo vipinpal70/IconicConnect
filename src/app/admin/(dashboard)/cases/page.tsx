@@ -326,10 +326,8 @@ export default function AdminCasesPage() {
 	const [approveChecklist, setApproveChecklist] = useState<
 		Record<string, boolean>
 	>({});
-	// Fetch the 100 most recent cases by default and per "Load more"; cap the
-	// admin console at MAX_CASES rows in the browser (server-enforced too).
+	// Cases load 100 per page, newest first; "Load more" keeps appending pages with no overall cap.
 	const CASES_PAGE_SIZE = 100;
-	const MAX_CASES = 300;
 
 	// Two snapshots of the filter bar:
 	//   appliedFilters — narrows the rows already loaded in the browser ("Apply")
@@ -416,9 +414,7 @@ export default function AdminCasesPage() {
 		},
 		initialPageParam: 1,
 		getNextPageParam: (lastPage, allPages) =>
-			lastPage.hasMore && allPages.length * CASES_PAGE_SIZE < MAX_CASES
-				? allPages.length + 1
-				: undefined,
+			lastPage.hasMore ? allPages.length + 1 : undefined,
 		staleTime: 20_000,
 	});
 
@@ -619,7 +615,7 @@ export default function AdminCasesPage() {
 
 		return cases.filter((caseItem) => {
 			const client = clientsMap.get(caseItem.clientId);
-			const clientName = (client?.labName || client?.fullName || "").toLowerCase();
+			const clientName = (client?.labName || client?.fullName || client?.email || "").toLowerCase();
 			const matchesSearch =
 				!s ||
 				(caseItem.caseNumber || caseItem.id).toLowerCase().includes(s) ||
@@ -987,9 +983,11 @@ export default function AdminCasesPage() {
 								];
 								const rows = filtered.map((c) => {
 									const client = clientsMap.get(c.clientId);
-									const clientName = client?.labName || client?.fullName || "—";
+									const clientName = client?.labName || client?.fullName || client?.email || "—";
 									const designer =
-										membersMap.get(c.designerId || "")?.fullName || "—";
+										membersMap.get(c.designerId || "")?.fullName ||
+										membersMap.get(c.designerId || "")?.email ||
+										"—";
 									const teeth = extractCaseTeethInfo(
 										c.category,
 										c.subTypeData as Record<string, unknown>,
@@ -1299,7 +1297,7 @@ export default function AdminCasesPage() {
 										(dl.selectMode && hideDownloaded ? filtered.filter((c) => !c.internalFilesDownloadedAt) : filtered).map((caseItem) => {
 											const client = clientsMap.get(caseItem.clientId);
 											const clientDisplayName =
-												client?.labName || client?.fullName || "—";
+												client?.labName || client?.fullName || client?.email || "—";
 											const restoration = renderSubTypeSummary(
 												caseItem.subTypeData,
 											);
@@ -1309,6 +1307,7 @@ export default function AdminCasesPage() {
 												(caseItem.subTypeData?.toothSystem as string) || "USA";
 											const designerName =
 												membersMap.get(caseItem.designerId || "")?.fullName ||
+												membersMap.get(caseItem.designerId || "")?.email ||
 												"—";
 											const isMutating = updatingId === caseItem.id;
 											const hasUnreadChat = Boolean(caseItem.hasUnreadChat);
@@ -2180,7 +2179,11 @@ export default function AdminCasesPage() {
 									</div>
 								</DialogTitle>
 								<p className="text-[11px] text-muted-foreground">
-									{clientsMap.get(openCase.clientId)?.labName || "—"} ·{" "}
+									{clientProfile?.labName ||
+										clientProfile?.fullName ||
+										clientProfile?.email ||
+										"—"}{" "}
+									·{" "}
 									{openCase.category} · Due{" "}
 									{openCase.dueDate
 										? new Date(openCase.dueDate).toLocaleDateString()
@@ -2221,7 +2224,10 @@ export default function AdminCasesPage() {
 										clientProfile &&
 										clientPreferenceForms.length === 0 && (
 											<p className="text-xs text-muted-foreground">
-												{clientProfile.labName || clientProfile.fullName} has
+												{clientProfile.labName ||
+													clientProfile.fullName ||
+													clientProfile.email}{" "}
+												has
 												not added any preference forms yet.
 											</p>
 										)}
@@ -2265,12 +2271,17 @@ export default function AdminCasesPage() {
 										k="Designer"
 										v={
 											membersMap.get(openCase.designerId || "")?.fullName ||
+											membersMap.get(openCase.designerId || "")?.email ||
 											"Not allocated"
 										}
 									/>
 									<Row
 										k="QC Lead"
-										v={membersMap.get(openCase.qcId || "")?.fullName || "—"}
+										v={
+											membersMap.get(openCase.qcId || "")?.fullName ||
+											membersMap.get(openCase.qcId || "")?.email ||
+											"—"
+										}
 									/>
 									<Row
 										k="Model required"
@@ -2532,7 +2543,7 @@ export default function AdminCasesPage() {
 											value={qc.id}
 											className="text-white focus:bg-emerald-600 focus:text-white cursor-pointer text-xs"
 										>
-											{qc.fullName}
+											{qc.fullName || qc.email}
 										</SelectItem>
 									))}
 									{qcs.length === 0 && (
