@@ -1,18 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { db } from '@/src/db';
 import { chatMessages } from '@/src/db/schema/chat';
-import { profiles } from '@/src/db/schema/profile';
-import { cases } from '@/src/db/schema/case';
-import { and, desc, eq } from 'drizzle-orm';
-import { createClient } from '@/src/lib/supabase/server';
-import { NotificationService } from '@/src/lib/notifications/notification-service';
-import { NotificationType } from '@/src/lib/notifications/notification-events';
-import { notifications } from '@/src/db/schema/notification';
-import { canAccessCaseChat, markCaseChatRead, resolveCaseChatParticipantIds } from '@/src/lib/chat';
 import { isLabRole } from '@/src/lib/case-access';
 import { isSafeStoredFileUrl } from '@/src/lib/security/safe-url';
 import { labCanUseFileUrl, labOf } from '@/src/lib/storage-access';
+import { loadChatChanges, loadChatPage, openChat, toChatPayload } from '@/src/lib/chat-messages';
+import { profiles } from '@/src/db/schema/profile';
+import { cases } from '@/src/db/schema/case';
+import { eq } from 'drizzle-orm';
+import { createClient } from '@/src/lib/supabase/server';
+import { canAccessCaseChat, markCaseChatRead } from '@/src/lib/chat';
+import { announceChatMessage } from '@/src/lib/queue/chat-jobs';
 
+const querySchema = z.object({
+  /** Newest-first page before this message. */
+  before: z.uuid().optional(),
+  /** Only what changed since this point (the `cursor` of the previous answer). */
+  since: z.string().regex(/^\d{1,16}$/).optional(),
+});
+
+/**
+ * GET: the newest messages, older ones (`?before=`), or only what changed since the last look (`?since=`).
+ * Loading never marks anything as read: see ./read.
+ */
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -21,50 +32,29 @@ export async function GET(
     const { id: caseId } = await params;
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+    const query = querySchema.safeParse(Object.fromEntries(new URL(req.url).searchParams));
+    if (!query.success) return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
+    if (!z.uuid().safeParse(caseId).success) return NextResponse.json({ error: 'Case not found' }, { status: 404 });
 
-    const profileResult = await db.select().from(profiles).where(eq(profiles.id, user.id)).limit(1);
-    const profile = profileResult[0];
-
-    if (!profile) {
-      return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
-    }
-
-    // Verify case exists
-    const [caseRecord] = await db.select().from(cases).where(eq(cases.id, caseId)).limit(1);
-    if (!caseRecord) {
-      return NextResponse.json({ error: 'Case not found' }, { status: 404 });
-    }
-
-    if (!canAccessCaseChat(caseRecord, profile)) {
+    const chat = await openChat(caseId, user.id);
+    if (chat.status === 404) return NextResponse.json({ error: 'Case not found' }, { status: 404 });
+    if (chat.status === 403) {
       return NextResponse.json({ error: 'Forbidden: You do not have access to this case chat' }, { status: 403 });
     }
+    const { viewer, cursor } = chat;
 
-    // Load messages sorted by createdAt descending (latest first)
-    const messages = await db
-      .select()
-      .from(chatMessages)
-      .where(eq(chatMessages.caseId, caseId))
-      .orderBy(desc(chatMessages.createdAt));
-
-    await markCaseChatRead(caseId, profile.id);
-    await db
-      .update(notifications)
-      .set({ read: true, updatedAt: new Date() })
-      .where(and(
-        eq(notifications.userId, profile.id),
-        eq(notifications.type, NotificationType.CHAT_MESSAGE),
-        eq(notifications.link, `/cases/${caseId}`),
-        eq(notifications.read, false),
-      ));
-
-    return NextResponse.json({ data: messages });
+    if (query.data.since) {
+      const changes = await loadChatChanges(caseId, viewer, query.data.since);
+      if (changes) return NextResponse.json({ data: changes, cursor, changes: true });
+      // Away for so long that a fresh page is smaller than the changes
+    }
+    const { messages, hasMore } = await loadChatPage(caseId, viewer, query.data.before);
+    return NextResponse.json({ data: messages, cursor, hasMore });
   } catch (error: unknown) {
     console.error('Fetch chat error:', error);
-    return NextResponse.json({ error: error instanceof Error ? error.message : 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
   }
 }
 
@@ -126,7 +116,7 @@ export async function POST(
       }
     }
 
-    // Save message to database
+    // Phase 2 keeps the attachment on the message row (and a snapshot of the sender's name)
     const [newMessage] = await db
       .insert(chatMessages)
       .values({
@@ -136,37 +126,18 @@ export async function POST(
         senderName: profile.fullName || 'User',
         messageText: messageText?.trim() || '',
         fileUrl: fileUrl || null,
-        fileName: fileName || null,
-        fileType: fileType || null,
-        fileSize: fileSize ? String(fileSize) : null,
+        fileName: fileUrl ? fileName || 'attachment' : null,
+        fileType: fileUrl ? fileType || null : null,
+        fileSize: fileUrl && fileSize ? String(fileSize) : null,
       })
       .returning();
 
-    await markCaseChatRead(caseId, profile.id);
+    // Everyone on the case: open chats and the bell now; email once the message can no longer be edited or deleted.
+    await announceChatMessage(caseRecord, newMessage, profile.fullName);
+    // After it, so that the sender's own lists end up without a badge
+    await markCaseChatRead(caseId, profile.id, newMessage.id);
 
-    // Trigger notifications for all case chat participants except the sender.
-    try {
-      const targetUserIds = (await resolveCaseChatParticipantIds(caseRecord))
-        .filter((targetUserId) => targetUserId !== profile.id);
-
-      await Promise.allSettled(targetUserIds.map((targetUserId) =>
-        NotificationService.dispatch({
-          type: NotificationType.CHAT_MESSAGE,
-          actorUserId: profile.id,
-          targetUserId,
-          entityId: newMessage.id,
-          entityType: 'chat',
-          title: `New Message on Case ${caseRecord.caseNumber || 'Update'}`,
-          message: `${profile.fullName || 'User'}: ${messageText?.trim() || 'Sent an attachment'}`,
-          link: `/cases/${caseId}`,
-          metadata: { caseId, messageId: newMessage.id },
-        })
-      ));
-    } catch (e) {
-      console.error('[ChatNotificationTrigger] Error resolving target participants:', e);
-    }
-
-    return NextResponse.json({ data: newMessage });
+    return NextResponse.json({ data: toChatPayload(newMessage, profile.fullName, { id: profile.id, chatLocked: false }, 0) });
   } catch (error: unknown) {
     console.error('Post chat message error:', error);
     return NextResponse.json({ error: error instanceof Error ? error.message : 'Internal Server Error' }, { status: 500 });

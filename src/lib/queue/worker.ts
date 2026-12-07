@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { Worker, Job } from 'bullmq';
 import { createWorkerConnection } from './client';
+import { processChatJob, type ChatJob } from './chat-jobs';
 import { resend } from '../resend';
 import { runCleanup } from './cleanup-task';
 
@@ -13,14 +14,27 @@ export interface EmailJobData {
 
 let worker: Worker | null = null;
 
+/** Case chat follow-ups (delayed emails, attachment cleanup). Its own Redis connection: workers block. */
+function startChatWorker() {
+  const chat = new Worker<ChatJob>(
+    'chat',
+    async (job) => processChatJob(job.data),
+    { connection: createWorkerConnection() as any, concurrency: 3 },
+  );
+  chat.on('failed', (job, err) => console.error(`[Chat] ${job?.name} job ${job?.id} failed: ${err.message}`));
+  chat.on('error', (err) => console.error('[Chat] worker error:', err.message));
+}
+
 if (process.env.NODE_ENV === 'production') {
   worker = createWorker();
+  startChatWorker();
 } else {
   // Prevent multiple worker instances across HMR reloads in development.
   // Store both the worker and its dedicated connection in global so they survive reloads.
   if (!(global as any).emailWorker) {
     (global as any).emailWorkerConnection = createWorkerConnection();
     (global as any).emailWorker = createWorker((global as any).emailWorkerConnection);
+    startChatWorker();
   }
   worker = (global as any).emailWorker;
 

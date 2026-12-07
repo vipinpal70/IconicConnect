@@ -1,8 +1,12 @@
-import { and, eq, gte, inArray, ne, sql } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNull, max, ne, sql } from 'drizzle-orm'
 import { db } from '@/src/db'
 import { cases } from '@/src/db/schema/case'
 import { chatMessages, chatReadStates } from '@/src/db/schema/chat'
 import { profiles, type Profile } from '@/src/db/schema/profile'
+import { notifications } from '@/src/db/schema/notification'
+import { publishChatRead } from '@/src/lib/live/chat'
+import { notificationsChanged } from '@/src/lib/notifications/changed'
+import { NotificationType, type NotificationEventPayload } from '@/src/lib/notifications/notification-events'
 
 type CaseAccessRecord = typeof cases.$inferSelect
 
@@ -45,6 +49,31 @@ export async function resolveCaseChatParticipantIds(caseRecord: CaseAccessRecord
   return Array.from(participantIds)
 }
 
+/** What a chat notification says. Also used to refresh it when the message is edited. */
+export const chatNotificationText = (senderName: string | null, text: string) =>
+  `${senderName || 'User'}: ${text || 'Sent an attachment'}`
+
+/** One notification per person on the case except the sender. */
+export async function chatNotificationPayloads(
+  caseRecord: CaseAccessRecord,
+  message: Pick<typeof chatMessages.$inferSelect, 'id' | 'senderId' | 'messageText'>,
+  senderName: string | null,
+  participantIds?: string[],
+): Promise<NotificationEventPayload[]> {
+  const targets = (participantIds ?? (await resolveCaseChatParticipantIds(caseRecord))).filter((id) => id !== message.senderId)
+  return targets.map((targetUserId) => ({
+    type: NotificationType.CHAT_MESSAGE,
+    actorUserId: message.senderId,
+    targetUserId,
+    entityId: message.id,
+    entityType: 'chat',
+    title: `New Message on Case ${caseRecord.caseNumber || 'Update'}`,
+    message: chatNotificationText(senderName, message.messageText),
+    link: `/cases/${caseRecord.id}`,
+    metadata: { caseId: caseRecord.id, messageId: message.id },
+  }))
+}
+
 export async function getCasesChatMetadata(caseIds: string[], userId: string) {
   const metadata = new Map<string, CaseChatMetadata>()
 
@@ -69,18 +98,21 @@ export async function getCasesChatMetadata(caseIds: string[], userId: string) {
       .from(chatMessages)
       .where(and(
         inArray(chatMessages.caseId, caseIds),
-        gte(chatMessages.createdAt, todayStart)
+        gte(chatMessages.createdAt, todayStart),
+        isNull(chatMessages.deletedAt)
       ))
       .groupBy(chatMessages.caseId),
     db
       .select({
         caseId: chatMessages.caseId,
-        maxCreatedAt: sql<Date>`max(${chatMessages.createdAt})`,
+        // max(), not raw sql: raw results are strings, and `string > Date` is always false
+        maxCreatedAt: max(chatMessages.createdAt),
       })
       .from(chatMessages)
       .where(and(
         inArray(chatMessages.caseId, caseIds),
-        ne(chatMessages.senderId, userId)
+        ne(chatMessages.senderId, userId),
+        isNull(chatMessages.deletedAt)
       ))
       .groupBy(chatMessages.caseId),
     db
@@ -118,22 +150,37 @@ export async function getCasesChatMetadata(caseIds: string[], userId: string) {
   return metadata
 }
 
-export async function markCaseChatRead(caseId: string, userId: string) {
-  const now = new Date()
+/**
+ * The person has seen the chat up to this message. Never moves backwards; writes nothing when already there.
+ * When it moved, the badge goes off on their other devices too.
+ */
+export async function markCaseChatRead(caseId: string, userId: string, messageId: string) {
+  const moved = await db.execute(sql`
+    insert into chat_read_states (case_id, user_id, last_read_at, updated_at)
+    select m.case_id, ${userId}::uuid, m.created_at, now() from chat_messages m where m.id = ${messageId}::uuid and m.case_id = ${caseId}::uuid
+    on conflict (case_id, user_id) do update set last_read_at = excluded.last_read_at, updated_at = now()
+    where chat_read_states.last_read_at < excluded.last_read_at
+    returning 1`)
+  if ((moved as unknown as unknown[]).length > 0) await publishChatRead(userId, caseId)
+}
 
-  await db
-    .insert(chatReadStates)
-    .values({
-      caseId,
-      userId,
-      lastReadAt: now,
-      updatedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: [chatReadStates.caseId, chatReadStates.userId],
-      set: {
-        lastReadAt: now,
-        updatedAt: now,
-      },
-    })
+/** Marks this chat's notifications read, up to a message. Returns how many changed. */
+export async function markChatNotificationsRead(caseId: string, userId: string, messageId: string): Promise<number> {
+  const changed = await db
+    .update(notifications)
+    .set({ read: true, updatedAt: new Date() })
+    .where(and(
+      eq(notifications.userId, userId),
+      eq(notifications.read, false),
+      eq(notifications.type, NotificationType.CHAT_MESSAGE),
+      eq(notifications.link, `/cases/${caseId}`),
+      // A message that arrived after the one seen keeps its notification
+      sql`(${notifications.metadata}->>'messageId' is null or exists (
+        select 1 from chat_messages n, chat_messages seen
+        where n.id::text = ${notifications.metadata}->>'messageId' and n.case_id = ${caseId}::uuid
+          and seen.id = ${messageId}::uuid and seen.case_id = ${caseId}::uuid and n.created_at <= seen.created_at))`,
+    ))
+    .returning({ id: notifications.id })
+  if (changed.length > 0) await notificationsChanged([userId])
+  return changed.length
 }

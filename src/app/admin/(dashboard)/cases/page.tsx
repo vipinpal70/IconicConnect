@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/src/components/ui/card";
 import { Input } from "@/src/components/ui/input";
@@ -64,6 +64,8 @@ import {
 	Ban,
 } from "lucide-react";
 import { downloadCSV, extractCaseTeethInfo } from "@/src/lib/export-csv";
+import { useVisibleInterval } from "@/src/hooks/useVisibleInterval";
+import { useCaseChatBadges } from "@/src/hooks/useCaseChatBadges";
 
 type CaseRecord = {
 	id: string;
@@ -423,12 +425,7 @@ export default function AdminCasesPage() {
 	// and merges it into the query cache — updating existing rows in place and
 	// prepending brand-new ones, leaving pages loaded via "Load more" as-is.
 	const queryClient = useQueryClient();
-	useEffect(() => {
-		// With filters applied the list is a filtered result set — the
-		// "newest 50" merge below doesn't apply, so pause it and let the
-		// query's own staleTime refetch handle freshness.
-		if (filtersActive) return;
-		const intervalId = window.setInterval(async () => {
+	const refreshFirstPage = async () => {
 			try {
 				const res = await fetch(`/api/cases?limit=${CASES_PAGE_SIZE}&page=1`);
 				if (!res.ok) return;
@@ -457,9 +454,26 @@ export default function AdminCasesPage() {
 			} catch (err) {
 				console.error("Error refreshing cases:", err);
 			}
-		}, 30_000);
-		return () => window.clearInterval(intervalId);
-	}, [queryClient, filtersActive, fetchFiltersKey]);
+	};
+	// With filters applied the list is a filtered result set — the "newest 50"
+	// merge above doesn't apply, so pause it and let the query's own staleTime
+	// refetch handle freshness. Hidden tabs don't refresh.
+	useVisibleInterval(() => { void refreshFirstPage(); }, 30_000, !filtersActive);
+	// Chat badges change at once (live updates), without reloading the list
+	useCaseChatBadges((caseId, change) => {
+		queryClient.setQueriesData<{
+			pages: { data: CaseRecord[]; hasMore: boolean }[];
+			pageParams: number[];
+		}>({ queryKey: ["admin-cases"] }, (old) =>
+			old && {
+				...old,
+				pages: old.pages.map((page) => ({
+					...page,
+					data: page.data.map((c) => (c.id === caseId ? change(c) : c)),
+				})),
+			},
+		);
+	});
 
 	const data = useMemo(
 		() => ({ data: (casesPages?.pages ?? []).flatMap((p) => p.data) }),
@@ -2167,7 +2181,13 @@ export default function AdminCasesPage() {
 			</div>
 
 			<Dialog open={!!openCase} onOpenChange={(o) => !o && setOpenCase(null)}>
-				<DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto text-xs">
+				<DialogContent
+					className="sm:max-w-3xl max-h-[90vh] overflow-y-auto text-xs"
+					// Esc while editing a chat message cancels the edit, not the whole dialog
+					onEscapeKeyDown={(e) => {
+						if ((e.target as HTMLElement | null)?.closest?.("[data-chat-editor]")) e.preventDefault()
+					}}
+				>
 					{openCase && (
 						<>
 							<DialogHeader>

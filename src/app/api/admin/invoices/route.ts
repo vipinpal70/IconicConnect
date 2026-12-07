@@ -14,6 +14,7 @@ import {
 import type { AdjustmentType } from '@/src/db/schema/invoice'
 import { getCachedData, setCachedData, invalidateInvoiceCache } from '@/src/lib/redis-cache'
 import { logActivity } from '@/src/lib/activity-log'
+import { lightLabBadge, lightStaffBadge } from '@/src/lib/live/publish'
 
 const INVOICE_TTL = 1800 // 30 minutes
 
@@ -150,6 +151,7 @@ export async function POST(req: NextRequest) {
       .returning()
 
     await invalidateInvoiceCache(clientId, saved.id)
+    await Promise.all([lightStaffBadge('billing'), lightLabBadge(clientId, 'billing')])
 
     await logActivity({
       actor: auth.profile,

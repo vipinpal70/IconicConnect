@@ -27,6 +27,8 @@ import type { ServiceType } from "@/src/lib/case-status-mapping";
 import { HOLD_REASONS, canClientCancelCase } from "@/src/lib/case-utils";
 import { CASE_HIERARCHY, isImplantFamily, initialSubTypeData, buildEnabledKeySet, isCategoryAvailable, isFieldOptionEnabled } from "@/src/lib/case-hierarchy";
 import type { PriceListEntryFull } from "@/src/lib/price-list-shared";
+import { useVisibleInterval } from "@/src/hooks/useVisibleInterval";
+import { useCaseChatBadges } from "@/src/hooks/useCaseChatBadges";
 
 const HOLDABLE_STATUSES = ["scan_received", "scan_not_verified", "scan_verified"];
 
@@ -409,9 +411,12 @@ export default function CasesPage() {
   useEffect(() => {
     loadedPagesRef.current = 1;
     const timeoutId = window.setTimeout(() => { void fetchCases(); }, 0);
-    const intervalId = window.setInterval(() => { void refreshFirstPage(); }, 30_000);
-    return () => { window.clearTimeout(timeoutId); window.clearInterval(intervalId); };
+    return () => window.clearTimeout(timeoutId);
   }, []);
+  // Hidden tabs don't refresh
+  useVisibleInterval(() => { void refreshFirstPage(); }, 30_000);
+  // Chat badges change at once (live updates), without reloading the list
+  useCaseChatBadges((caseId, change) => setCases((prev) => prev.map((c) => (c.id === caseId ? change(c) : c))));
 
   const [serviceType, setServiceType] = useState<ServiceType>("design_only");
   const [enabledServiceTypes, setEnabledServiceTypes] = useState<ServiceType[]>(["design_only"]);

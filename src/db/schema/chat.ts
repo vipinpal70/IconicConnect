@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { pgTable, uuid, text, timestamp, uniqueIndex, index } from 'drizzle-orm/pg-core';
 import { cases } from './case';
 import { profiles } from './profile';
@@ -13,11 +14,18 @@ export const chatMessages = pgTable('chat_messages', {
   fileName: text('file_name'),
   fileType: text('file_type'),
   fileSize: text('file_size'),
-  createdAt: timestamp('created_at').defaultNow().notNull()
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  // Migration 0063: the sender may edit or delete a message for 2 minutes.
+  editedAt: timestamp('edited_at', { withTimezone: true }),
+  /** Set when the sender deleted it; text and file are erased (DB check), the row stays as a placeholder. */
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  /** Moves on every insert, edit and delete (database default + trigger): what the chat loads by. */
+  changedAt: timestamp('changed_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
 }, (table) => ({
   caseIdx: index('chat_messages_case_id_idx').on(table.caseId),
   caseCreatedAtIdx: index('chat_messages_case_created_at_idx').on(table.caseId, table.createdAt),
   fileUrlHashIdx: index('chat_messages_file_url_hash_idx').using('hash', table.fileUrl), // migration 0060
+  caseChangedAtIdx: index('chat_messages_case_changed_at_idx').on(table.caseId, table.changedAt), // migration 0063
 }));
 
 export const chatReadStates = pgTable('chat_read_states', {

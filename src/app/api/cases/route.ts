@@ -18,6 +18,7 @@ import { getRequiredServiceSelections } from '@/src/lib/case-hierarchy';
 import { labCanUseFileUrl } from '@/src/lib/storage-access';
 import { storageFolder } from '@/src/lib/security/storage-rules';
 import { resolveDuplicates, normalizeCaseFileName, type ActiveCaseKey } from '@/src/lib/case-duplicate';
+import { lightStaffBadge } from '@/src/lib/live/publish';
 
 const CASES_LIST_TTL = 300 // 5 minutes
 
@@ -485,6 +486,7 @@ export async function POST(req: NextRequest) {
 
     if (clientId) {
       await invalidateCasesCache(clientId);
+      await lightStaffBadge('cases');
     }
 
     // `skipped` is always present but empty unless a 3Shape-import entry was
@@ -590,7 +592,10 @@ export async function GET(req: NextRequest) {
       ? null
       : await getCachedData<{ data: unknown[]; hasMore: boolean }>(casesCacheKey)
     if (cachedCases) {
-      return NextResponse.json(cachedCases, {
+      // The cached page is shared by everyone in the lab / on staff, but chat badges belong to one person
+      const rows = cachedCases.data as Array<{ id: string }>
+      const chat = await getCasesChatMetadata(rows.map((r) => r.id), profile.id)
+      return NextResponse.json({ ...cachedCases, data: rows.map((r) => ({ ...r, ...chat.get(r.id) })) }, {
         headers: { 'Server-Timing': `profile;dur=${Math.round(tProfile - t0)}, cache;dur=${Math.round(performance.now() - tProfile)}, hit;desc="redis"` },
       })
     }

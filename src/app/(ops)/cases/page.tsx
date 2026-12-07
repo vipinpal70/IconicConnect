@@ -24,6 +24,8 @@ import { BulkOutputUploadModal } from "@/src/components/BulkOutputUploadModal";
 import { BulkDownloadDialog } from "@/src/components/bulk-download/BulkDownloadDialog";
 import { useBulkSelection } from "@/src/components/bulk-download/useBulkSelection";
 import { HoldImagesField, type PendingHoldImage } from "@/src/components/HoldImagesField";
+import { useVisibleInterval } from "@/src/hooks/useVisibleInterval";
+import { useCaseChatBadges } from "@/src/hooks/useCaseChatBadges";
 
 interface BulkRow {
   fileName: string;
@@ -462,12 +464,12 @@ export default function CasesPage() {
   useEffect(() => {
     loadedPagesRef.current = 1;
     const timeoutId = window.setTimeout(() => { void fetchCases(); }, 0);
-    const intervalId = window.setInterval(() => { void refreshFirstPage(); }, 30_000);
-    return () => {
-      window.clearTimeout(timeoutId);
-      window.clearInterval(intervalId);
-    };
+    return () => window.clearTimeout(timeoutId);
   }, []);
+  // Hidden tabs don't refresh
+  useVisibleInterval(() => { void refreshFirstPage(); }, 30_000);
+  // Chat badges change at once (live updates), without reloading the list
+  useCaseChatBadges((caseId, change) => setCases((prev) => prev.map((c) => (c.id === caseId ? change(c) : c))));
 
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [assignQcCaseId, setAssignQcCaseId] = useState<string | null>(null);

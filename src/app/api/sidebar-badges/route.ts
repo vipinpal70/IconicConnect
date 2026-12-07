@@ -13,6 +13,29 @@ import { sidebarSeenAt } from '@/src/db/schema/sidebar-seen'
 import { eq, gt, and, count, sql } from 'drizzle-orm'
 import { isValidRoleForType } from '@/src/lib/auth/role'
 import { resolveClientId, isLabUser } from '@/src/lib/auth/resolve-client-id'
+import { describeDbError } from '@/src/lib/db-error'
+import { channelsFor } from '@/src/lib/live/channels'
+import { versionKey } from '@/src/lib/live/names'
+import { clearUserBadge } from '@/src/lib/live/publish'
+import { liveSessionFor } from '@/src/lib/live/session'
+import { redis } from '@/src/lib/redis'
+
+/** Where this person's event counters stand: read before the counts, so a later change can't be hidden. */
+async function badgeVersion(userId: string): Promise<string | null> {
+  try {
+    const session = await liveSessionFor(userId)
+    if (!session) return null
+    return (await redis.mget(channelsFor(session).map((c) => versionKey(c.channel)))).map((v) => v ?? '0').join('.')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Cached per person until one of their event counters moves. Short TTL as well: the support dot has no live
+ * events yet (Phase G), so it may only be this many seconds behind.
+ */
+const BADGES_TTL = 15
 
 async function getOne(query: Promise<{ count: number }[]>): Promise<boolean> {
   const [row] = await query
@@ -24,10 +47,10 @@ export async function GET() {
     const user = await getRequestUser()
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-    // Per-user (key includes the verified user id) 15s cache: the client polls this every 30s per open tab.
     const cacheKey = `sidebar-badges:${user.id}`
-    const cached = await getCachedData<Record<string, boolean>>(cacheKey)
-    if (cached) return NextResponse.json(cached)
+    const version = await badgeVersion(user.id)
+    const cached = version ? await getCachedData<{ version: string; badges: Record<string, boolean> }>(cacheKey) : null
+    if (cached && cached.version === version) return NextResponse.json(cached.badges)
 
     const profileResult = await db.select().from(profiles).where(eq(profiles.id, user.id)).limit(1)
     const profile = profileResult[0]
@@ -42,9 +65,15 @@ export async function GET() {
 
     const badge: Record<string, boolean> = {}
     // The badge counts are independent — run them concurrently instead of one Mumbai round trip each.
+    // They are also purely cosmetic (a dot on a menu item), so ONE failing count must never take the whole poll
+    // down: it degrades to "no dot" for that item, is logged with its real cause, and the rest still render.
     const pending: Promise<void>[] = []
+    const degraded: Record<string, ReturnType<typeof describeDbError>> = {}
     const setBadge = (key: string, query: Promise<{ count: number }[]>) => {
-      pending.push(getOne(query).then((v) => { badge[key] = v }))
+      pending.push(getOne(query).then(
+        (v) => { badge[key] = v },
+        (err) => { badge[key] = false; degraded[key] = describeDbError(err) },
+      ))
     }
 
     if (isValidRoleForType('admin_portal', profile.role)) {
@@ -147,11 +176,18 @@ export async function GET() {
     }
 
     await Promise.all(pending)
-    await setCachedData(cacheKey, badge, 15)
+    const failed = Object.keys(degraded)
+    if (failed.length) {
+      console.error('[sidebar-badges GET] degraded badges:', JSON.stringify(degraded))
+      // A partial answer is not cached.
+      return NextResponse.json(badge, { headers: { 'X-Badge-Degraded': failed.join(',') } })
+    }
+    if (version) await setCachedData(cacheKey, { version, badges: badge }, BADGES_TTL)
     return NextResponse.json(badge)
   } catch (err) {
-    console.error('[sidebar-badges GET]', err)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+    // Say WHY in the log (code + Postgres message, no SQL params) and tell clients to back off briefly.
+    console.error('[sidebar-badges GET] FAILED:', JSON.stringify(describeDbError(err)))
+    return NextResponse.json({ error: 'Service temporarily unavailable' }, { status: 503, headers: { 'Retry-After': '15' } })
   }
 }
 
@@ -176,6 +212,7 @@ export async function PATCH(req: NextRequest) {
 
     // The badge for this page just cleared — don't serve the stale cached copy.
     await deleteCachedData(`sidebar-badges:${user.id}`)
+    await clearUserBadge(user.id, page) // and off on their other devices
 
     return NextResponse.json({ ok: true })
   } catch (err) {

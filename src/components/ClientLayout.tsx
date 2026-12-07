@@ -7,6 +7,7 @@ import { Button } from "@/src/components/ui/button";
 import Link from "next/link";
 import { useState } from "react";
 import { useSidebarBadges } from "@/src/hooks/useSidebarBadges";
+import { useAppLive } from "@/src/hooks/useAppLive";
 import { SequentialPrefetcher, type PrefetchTask } from "@/src/components/SequentialPrefetcher";
 
 const getJson = async (url: string, signal: AbortSignal) => {
@@ -25,6 +26,7 @@ function clientPrefetchTasks(): PrefetchTask[] {
 
 export function ClientLayout({ children }: { children: React.ReactNode }) {
   // Shares the sidebar's single /api/sidebar-badges poll instead of running a second one.
+  useAppLive(); // live bell and dots
   const { badges } = useSidebarBadges();
   const hasUnread = Boolean(badges.notifications);
   const prefetchTasks = useState(clientPrefetchTasks)[0];

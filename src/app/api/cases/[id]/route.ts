@@ -20,6 +20,8 @@ import { denyUnlessMillingAssigned, timelineForClient, isLabRole, stripStaffOnly
 
 const CASE_DETAIL_TTL = 300 // 5 minutes
 import { chatMessages, chatReadStates } from '@/src/db/schema/chat';
+import { markCaseChatRead } from '@/src/lib/chat';
+import { announceChatMessage } from '@/src/lib/queue/chat-jobs';
 import { activityLogs } from '@/src/db/schema/activity-log';
 import { notifications } from '@/src/db/schema/notification';
 
@@ -603,7 +605,23 @@ export async function PUT(
       return NextResponse.json({ error: 'No updates permitted or values provided to set' }, { status: 400 });
     }
 
-    const updatedCase = await db.transaction(async (tx) => {
+    // A lab rejecting its case: the reason also goes into the case chat. Written here, with the rejection
+    // itself, because a rejected case accepts no more chat messages.
+    const rejectionReason = isLabRole(profile.role) && updateData.status === 'client_reject' && typeof body.clientMassage === 'string'
+      ? body.clientMassage.trim()
+      : '';
+
+    const { updated: updatedCase, rejectionMessage } = await db.transaction(async (tx) => {
+      // Locked so a double submit writes the line once
+      const [before] = rejectionReason
+        ? await tx.select({ status: cases.status }).from(cases).where(eq(cases.id, id)).for('update')
+        : [];
+      const [rejectionMessage] = before && before.status !== 'client_reject'
+        ? await tx.insert(chatMessages).values({
+            caseId: id, senderId: profile.id, senderRole: profile.role, senderName: profile.fullName || 'User',
+            messageText: `[CASE REJECTED]: ${rejectionReason}`,
+          }).returning()
+        : [];
       const updated = Object.keys(updateData).length > 0
         ? await tx.update(cases).set(updateData).where(eq(cases.id, id)).returning()
         : [caseRecord];
@@ -621,8 +639,13 @@ export async function PUT(
         );
       }
 
-      return updated;
+      return { updated, rejectionMessage };
     });
+
+    if (rejectionMessage) {
+      await announceChatMessage(updatedCase[0], rejectionMessage, profile.fullName);
+      await markCaseChatRead(id, profile.id, rejectionMessage.id);
+    }
 
     // Dispatch Notifications after successful DB update
     if (updatedCase.length > 0) {

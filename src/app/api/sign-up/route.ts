@@ -14,6 +14,7 @@ import { isLabFolderName } from '@/src/lib/security/storage-rules'
 import { isUniqueViolation } from '@/src/lib/db-errors'
 import { sql } from 'drizzle-orm'
 import { hashPassword } from '@/src/lib/auth/password-hash'
+import { lightStaffBadge } from '@/src/lib/live/publish'
 
 const VALID_SERVICE_TYPES: ServiceType[] = ['design_only', 'design_milling', 'milling_only']
 
@@ -134,6 +135,8 @@ export async function POST(req: NextRequest) {
     await deleteCachedData('clients:list:v2').catch((err) =>
       console.error('[sign-up deleteCachedData]', err)
     )
+
+    await lightStaffBadge('clients')
 
     // Record the submitted sign-up form data in the activity log
     await logActivity({

@@ -46,6 +46,8 @@ export function formatActivityLabel(action: string, details: ActivityDetails, ac
   if (action === 'offer.deleted') return 'Offer deleted'
   if (action === 'tutorial.created') return 'Tutorial created'
   if (action === 'tutorial.deleted') return 'Tutorial deleted'
+  if (action === 'chat.message_edited') return 'Chat message edited'
+  if (action === 'chat.message_deleted') return 'Chat message deleted'
   if (action === 'support_ticket.created') return 'Support ticket submitted'
   if (action === 'support_ticket.updated') return 'Support ticket updated'
   if (action === 'support_callback.created') return 'Callback requested'

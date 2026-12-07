@@ -44,3 +44,14 @@ export const emailQueue = new Queue('email-queue', {
     },
   },
 });
+
+/** Case chat follow-ups: delayed emails and attachment cleanup (chat-jobs.ts). */
+export const chatQueue = new Queue('chat', {
+  connection: connection as any,
+  defaultJobOptions: {
+    attempts: 5,
+    backoff: { type: 'exponential', delay: 5000 },
+    removeOnComplete: { age: 3600, count: 1000 },
+    removeOnFail: { age: 7 * 24 * 3600 },
+  },
+});

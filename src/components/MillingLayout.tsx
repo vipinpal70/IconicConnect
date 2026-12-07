@@ -6,8 +6,11 @@ import { Bell } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
+import { useAppLive } from "@/src/hooks/useAppLive";
+import { usePollInterval } from "@/src/lib/live/client";
 
 export function MillingLayout({ children }: { children: React.ReactNode }) {
+  useAppLive(); // live bell
   const { data: unreadData } = useQuery({
     queryKey: ['notifications-unread-count'],
     queryFn: async () => {
@@ -15,7 +18,8 @@ export function MillingLayout({ children }: { children: React.ReactNode }) {
       if (!res.ok) return { count: 0 }
       return res.json()
     },
-    refetchInterval: 30000,
+    // Events refresh the bell; this is the safety net, and all there is while the live connection is down
+    refetchInterval: usePollInterval(30000),
     staleTime: 25000,
   });
 

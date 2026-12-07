@@ -407,6 +407,13 @@
       "when": 1793040400000,
       "tag": "0062_cases_list_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1793040500000,
+      "tag": "0063_chat_edit_delete",
+      "breakpoints": true
     }
   ]
 }

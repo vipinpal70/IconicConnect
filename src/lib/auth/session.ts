@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import IORedis from 'ioredis'
+import { publishSessionCheck } from '@/src/lib/live/publish'
 
 export const SESSION_COOKIE = 'iconic_sid'
 export const SESSION_TTL_SECONDS = 7 * 60 * 60
@@ -85,6 +86,17 @@ export async function getSession(sid: string | undefined): Promise<AuthSession |
   return null
 }
 
+/** For the live streams: which of these sessions still exist. null when Redis can't be asked right now. */
+export async function aliveSessions(sids: string[]): Promise<boolean[] | null> {
+  if (sids.length === 0) return []
+  try {
+    const values = await getRedis().mget(sids.map((sid) => sessionKey(sid)))
+    return values.map((v) => v !== null)
+  } catch {
+    return null
+  }
+}
+
 export async function destroySession(sid: string | undefined): Promise<void> {
   if (!sid || !/^[A-Za-z0-9_-]{43}$/.test(sid)) return
   const key = sessionKey(sid)
@@ -113,6 +125,7 @@ export async function destroySession(sid: string | undefined): Promise<void> {
     .srem(userSessionsKey(userId), key)
     .exec()
   assertTransactionSucceeded(result, 'session destroy')
+  await publishSessionCheck(userId) // closes this session's live connection
 }
 
 export async function destroyAllSessions(userId: string): Promise<void> {
@@ -124,6 +137,7 @@ export async function destroyAllSessions(userId: string): Promise<void> {
   tx.del(key)
   const result = await tx.exec()
   assertTransactionSucceeded(result, 'session revoke')
+  await publishSessionCheck(userId) // closes their live connections at once
 }
 
 export const sessionCookieOptions = {

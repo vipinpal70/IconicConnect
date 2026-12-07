@@ -6,6 +6,7 @@ import { profiles } from "@/src/db/schema/profile"
 import { createClient } from "@/src/lib/supabase/server"
 import { isValidRoleForType } from "@/src/lib/auth/role"
 import { type OfferClaimRecord } from "@/src/lib/offers"
+import { lightStaffBadge } from '@/src/lib/live/publish'
 
 type ClaimInput = {
   offerId?: string
@@ -182,6 +183,7 @@ export async function POST(req: NextRequest) {
         clientId,
       })
       .returning()
+    await lightStaffBadge('offers')
 
     const [row] = await db
       .select({

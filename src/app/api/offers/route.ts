@@ -8,6 +8,7 @@ import { notifyOfferCreated } from "@/src/lib/notifications/notification-dispatc
 import { isValidRoleForType } from "@/src/lib/auth/role"
 import { isOfferCategory } from "@/src/lib/offers"
 import { logActivity } from "@/src/lib/activity-log"
+import { lightAllLabsBadge } from '@/src/lib/live/publish'
 
 type OfferInput = {
   id?: string
@@ -225,6 +226,7 @@ export async function POST(req: NextRequest) {
       })
       .returning()
 
+    if (inserted.active) await lightAllLabsBadge('offers')
     await notifyOfferCreated({
       actorUserId: userContext.user.id,
       offerId: inserted.id,

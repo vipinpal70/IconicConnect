@@ -208,7 +208,7 @@ function getHomeRoute(role: string | undefined, createdBy: string | null | undef
 const MILLING_SHARED_PATHS = [
   '/auth/verify', '/auth/reset-password', '/auth/forgot-password',
   '/profile', '/api/profile', '/notifications', '/api/notifications',
-  '/api/notification-preferences', '/api/sidebar-badges',
+  '/api/notification-preferences', '/api/sidebar-badges', '/api/live',
 ]
 const CASE_DETAIL_PATH = /^\/api\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -245,7 +245,9 @@ function isAllowedPath(role: string | undefined, pathname: string, createdBy: st
     pathname.startsWith('/admin/notifications') ||
     pathname.startsWith('/api/notifications') ||
     pathname.startsWith('/api/notification-preferences') ||
-    pathname.startsWith('/api/sidebar-badges')
+    pathname.startsWith('/api/sidebar-badges') ||
+    pathname === '/api/live' ||
+    pathname === '/api/live/presence'
   )
     return true
 

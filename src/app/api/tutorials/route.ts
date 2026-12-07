@@ -13,6 +13,7 @@ import {
   isYouTubeVideoId,
   TUTORIAL_CATEGORIES,
 } from "@/src/lib/tutorials"
+import { lightAllLabsBadge } from '@/src/lib/live/publish'
 
 type TutorialInput = {
   title?: string
@@ -102,6 +103,7 @@ export async function POST(req: NextRequest) {
       })
       .returning()
 
+    await lightAllLabsBadge('tutorials')
     await notifyTutorialCreated({
       actorUserId: admin.user.id,
       tutorialId: inserted.id,
