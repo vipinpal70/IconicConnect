@@ -1,11 +1,11 @@
-import { caseBulkDownloads } from '@/src/db/schema/bulk-download';
 import { isSafeStoredFileUrl } from '@/src/lib/security/safe-url';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/src/db';
-import { cases, EDITABLE_STATUSES, NON_DELETABLE_STATUSES, caseMessages, caseFiles, caseHoldFiles } from '@/src/db/schema/case';
+import { cases, EDITABLE_STATUSES, NON_DELETABLE_STATUSES, caseMessages, caseFiles, caseHoldFiles, casePreviewFiles, caseReferenceFiles } from '@/src/db/schema/case';
+import { caseObjectKeys, enqueueCaseCleanup } from '@/src/lib/queue/case-cleanup';
 import { profiles } from '@/src/db/schema/profile';
 import { createClient } from '@/src/lib/supabase/server';
-import { eq, and, or, like, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { isValidRoleForType } from '@/src/lib/auth/role';
 import { logActivity } from '@/src/lib/activity-log';
 import { NotificationService } from '@/src/lib/notifications/notification-service';
@@ -19,11 +19,10 @@ import { millingCaseAssignments } from '@/src/db/schema/milling';
 import { denyUnlessMillingAssigned, timelineForClient, isLabRole, stripStaffOnlyCaseFields } from '@/src/lib/case-access';
 
 const CASE_DETAIL_TTL = 300 // 5 minutes
-import { chatMessages, chatReadStates } from '@/src/db/schema/chat';
+import { chatMessages } from '@/src/db/schema/chat';
 import { markCaseChatRead } from '@/src/lib/chat';
 import { announceChatMessage } from '@/src/lib/queue/chat-jobs';
 import { activityLogs } from '@/src/db/schema/activity-log';
-import { notifications } from '@/src/db/schema/notification';
 
 type CaseUpdateData = {
   caseNumber?: string
@@ -933,45 +932,38 @@ export async function DELETE(
       },
     }).catch((err) => console.error('[CaseActivityLog] Failed to log activity:', err));
 
+    // R2 keys first: the rows that point at them disappear with the case.
+    const keys = await caseObjectKeys(id);
+
+    // THE critical path = one short transaction. Everything slow lives in the background job below.
+    //  - keep the case's audit trail (case_id -> NULL);
+    //  - the file and message tables have no ON DELETE CASCADE in phase 2, so they go first (phase 2 used to
+    //    leave preview, reference and hold rows behind, which made the case delete fail);
+    //  - chat, read states, bulk-download rows, milling assignments and annotations cascade with the case.
     await db.transaction(async (tx) => {
-      // 1. Delete notifications related to the case
-      await tx.delete(notifications).where(
-        or(
-          eq(notifications.link, `/cases/${id}`),
-          eq(notifications.link, `/admin/cases/${id}`),
-          like(notifications.link, `%/cases/${id}%`),
-          sql`metadata->>'caseId' = ${id}`
-        )
-      );
-
-      // 2. Preserve activity logs by nullifying caseId references
       await tx.update(activityLogs).set({ caseId: null }).where(eq(activityLogs.caseId, id));
-
-      // 3. Delete chat read states
-      await tx.delete(chatReadStates).where(eq(chatReadStates.caseId, id));
-
-      // 4. Delete chat messages
-      await tx.delete(chatMessages).where(eq(chatMessages.caseId, id));
-
-      // 5. Delete case messages
       await tx.delete(caseMessages).where(eq(caseMessages.caseId, id));
-
-      // 6. Delete case files records associated with the case
-      await tx.delete(caseBulkDownloads).where(eq(caseBulkDownloads.caseId, id));
       await tx.delete(caseFiles).where(eq(caseFiles.caseId, id));
-
-      // 7. Finally delete the case
+      await tx.delete(casePreviewFiles).where(eq(casePreviewFiles.caseId, id));
+      await tx.delete(caseReferenceFiles).where(eq(caseReferenceFiles.caseId, id));
+      await tx.delete(caseHoldFiles).where(eq(caseHoldFiles.caseId, id));
       await tx.delete(cases).where(eq(cases.id, id));
     });
 
-    await Promise.all([
-      invalidateCasesCache(caseRecord.clientId, id),
-      deleteCachedData(`case:detail:${id}`),
-    ])
+    // Hand the slow part (R2 objects, stale notifications) to the worker and answer right away.
+    // enqueueCaseCleanup never throws; if Redis is down the orphan sweep reclaims the objects.
+    void enqueueCaseCleanup({ caseId: id, caseNumber: caseRecord.caseNumber, keys });
+
+    await invalidateCasesCache(caseRecord.clientId, id);
 
     return NextResponse.json({ message: 'Case deleted successfully' });
   } catch (error: unknown) {
     console.error('Delete case error:', error);
-    return NextResponse.json({ error: getErrorMessage(error) }, { status: 500 });
+    // 23503 = a foreign key still protects a row we did not anticipate: report it, do not leak SQL.
+    const e = error as { code?: string; cause?: { code?: string } };
+    if (e?.code === '23503' || e?.cause?.code === '23503') {
+      return NextResponse.json({ error: 'This case is still referenced by other records and cannot be deleted yet.' }, { status: 409 });
+    }
+    return NextResponse.json({ error: 'Failed to delete case' }, { status: 500 });
   }
 }

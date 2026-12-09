@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { Queue } from 'bullmq';
+import { Queue, type ConnectionOptions } from 'bullmq';
 import IORedis from 'ioredis';
 
 const REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379';
@@ -52,6 +52,28 @@ export const chatQueue = new Queue('chat', {
     attempts: 5,
     backoff: { type: 'exponential', delay: 5000 },
     removeOnComplete: { age: 3600, count: 1000 },
+    removeOnFail: { age: 7 * 24 * 3600 },
+  },
+});
+
+/** Background part of case deletion: R2 objects and stale notifications (case-cleanup.ts). */
+export const caseCleanupQueue = new Queue('case-cleanup', {
+  connection: connection as unknown as ConnectionOptions,
+  defaultJobOptions: {
+    attempts: 6,
+    backoff: { type: 'exponential', delay: 5000 }, // 5s, 10s, 20s, 40s, 80s — rides out R2/network blips
+    removeOnComplete: { age: 3600, count: 1000 },
+    removeOnFail: { age: 7 * 24 * 3600 }, // keep failures a week for inspection; the orphan sweep is the safety net
+  },
+});
+
+/** Scheduled housekeeping (maintenance.ts). */
+export const maintenanceQueue = new Queue('maintenance', {
+  connection: connection as unknown as ConnectionOptions,
+  defaultJobOptions: {
+    attempts: 3,
+    backoff: { type: 'exponential', delay: 30_000 },
+    removeOnComplete: { age: 24 * 3600, count: 200 },
     removeOnFail: { age: 7 * 24 * 3600 },
   },
 });

@@ -3,6 +3,7 @@ import { db } from '../../db';
 import { caseFiles, casePreviewFiles, caseReferenceFiles, caseHoldFiles, cases } from '../../db/schema/case';
 import { chatMessages } from '../../db/schema/chat';
 import { millingCenters } from '../../db/schema/milling';
+import { preferenceForms } from '../../db/schema/preference-form';
 import { isNotNull } from 'drizzle-orm';
 import { R2_BUCKET } from '../r2';
 import { listAllR2Objects, deleteKeys, keyFromProxyUrl } from '../r2-objects';
@@ -29,6 +30,11 @@ import { listAllR2Objects, deleteKeys, keyFromProxyUrl } from '../r2-objects';
  *   - POST /api/cases/bulk/upload       → staged under `bulk-staging/`, never referenced
  *                                          directly — bulk/confirm COPYs it to a proxy-URL
  *                                          key above (or it's abandoned and SHOULD be reaped)
+ *   - New uploads get unique keys: `<lab>/uploads/<upload>/<name>` (general upload route),
+ *     and design outputs/previews (bulk/confirm, single upload) use case-scoped keys
+ *     `<lab>/case-outputs|case-previews/<case>/<upload>/<name>`; both are still proxy URLs above
+ *   - Preference forms upload their images through /api/cases/upload too; the proxy URLs
+ *     sit inside preference_forms.payload (jsonb), so every string in it is checked
  *   - POST /api/admin/milling/centers/[id]/contract → RAW key (no proxy URL) in
  *                                          milling_centers.contract_doc_key
  * If you add a new upload route, add its reference column to the `protect*` calls below
@@ -43,10 +49,23 @@ import { listAllR2Objects, deleteKeys, keyFromProxyUrl } from '../r2-objects';
 
 // Keep objects modified within this window. A completed multipart upload writes
 // the R2 object slightly before the app commits the DB row, so a fresh unlinked
-// object is normal and must not be reaped. Configurable via env; defaults to 2h,
-// comfortably longer than the gap between upload-complete and DB insert.
+// object is normal and must not be reaped. Configurable via env; defaults to 6h —
+// long enough for a bulk-upload batch to sit staged (bulk-staging/) while the user
+// reviews matches, and matching the 6h lifetime of the presigned upload-part URLs.
 const GRACE_PERIOD_MS =
-  (Number(process.env.R2_CLEANUP_GRACE_HOURS) || 2) * 60 * 60 * 1000;
+  (Number(process.env.R2_CLEANUP_GRACE_HOURS) || 6) * 60 * 60 * 1000;
+
+/** Every string in a JSON value that is one of our proxy URLs (for links kept inside jsonb columns). */
+export function proxyUrlsIn(value: unknown, found: string[] = []): string[] {
+  if (typeof value === 'string') {
+    if (keyFromProxyUrl(value)) found.push(value);
+  } else if (Array.isArray(value)) {
+    for (const item of value) proxyUrlsIn(item, found);
+  } else if (value && typeof value === 'object') {
+    for (const item of Object.values(value)) proxyUrlsIn(item, found);
+  }
+  return found;
+}
 
 export async function runR2Cleanup(
   options: { dryRun?: boolean; force?: boolean } = {}
@@ -59,7 +78,7 @@ export async function runR2Cleanup(
   );
 
   // 1. Collect every R2 key referenced anywhere in the database.
-  const [attachmentRows, previewFileRows, referenceImageRows, holdFileRows, caseRows, chatRows, millingCenterRows] = await Promise.all([
+  const [attachmentRows, previewFileRows, referenceImageRows, holdFileRows, caseRows, chatRows, millingCenterRows, preferenceFormRows] = await Promise.all([
     db.select({ fileUrl: caseFiles.fileUrl }).from(caseFiles),
     db.select({ fileUrl: casePreviewFiles.fileUrl }).from(casePreviewFiles),
     db.select({ fileUrl: caseReferenceFiles.fileUrl }).from(caseReferenceFiles),
@@ -79,6 +98,7 @@ export async function runR2Cleanup(
       .select({ contractDocKey: millingCenters.contractDocKey })
       .from(millingCenters)
       .where(isNotNull(millingCenters.contractDocKey)),
+    db.select({ payload: preferenceForms.payload }).from(preferenceForms),
   ]);
 
   const referencedKeys = new Set<string>();
@@ -103,6 +123,7 @@ export async function runR2Cleanup(
   });
   chatRows.forEach((r) => protect(r.fileUrl));
   millingCenterRows.forEach((r) => protectRawKey(r.contractDocKey));
+  preferenceFormRows.forEach((r) => proxyUrlsIn(r.payload).forEach(protect));
 
   console.log(`[R2 Cleanup] ${referencedKeys.size} R2 keys are referenced by the database.`);
 

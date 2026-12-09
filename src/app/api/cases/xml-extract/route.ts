@@ -11,6 +11,7 @@ import { createClient } from '@/src/lib/supabase/server'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import { labCanUseKey, labOf } from '@/src/lib/storage-access'
 import { storageFolder } from '@/src/lib/security/storage-rules'
+import { keyFromProxyUrl } from '@/src/lib/r2-objects'
 import { logActivity } from '@/src/lib/activity-log'
 import { extractPackage, r2RangeReader } from '@/src/lib/three-shape'
 import type { ExtractResult } from '@/src/lib/three-shape/package'
@@ -113,8 +114,12 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // The R2 key is rebuilt server-side from the lab's folder + file name, and the lab must be allowed to use it.
-    const keys = files.map((f) => `${labName}/${f.fileName}`)
+    // New uploads live in a per-upload folder (`<lab>/uploads/<id>/<name>`), so the key comes from the
+    // uploaded file's URL. Older clients that send no URL keep the flat `<lab>/<name>`. Either way the lab
+    // must be allowed to use that file.
+    const keys = files.map(
+      (f) => (typeof f.fileUrl === 'string' ? keyFromProxyUrl(f.fileUrl) : null) ?? `${labName}/${f.fileName}`,
+    )
     const usable = await Promise.all(keys.map((key) => labCanUseKey(lab, key)))
     if (usable.includes(false)) {
       return NextResponse.json({ error: 'File does not belong to your lab' }, { status: 403 })

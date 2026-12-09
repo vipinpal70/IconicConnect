@@ -1,9 +1,10 @@
 import 'dotenv/config';
-import { Worker, Job } from 'bullmq';
+import { Worker, Job, type ConnectionOptions } from 'bullmq';
 import { createWorkerConnection } from './client';
+import { processCaseCleanup, type CaseCleanupJob } from './case-cleanup';
 import { processChatJob, type ChatJob } from './chat-jobs';
+import { processMaintenance, scheduleMaintenance } from './maintenance';
 import { resend } from '../resend';
-import { runCleanup } from './cleanup-task';
 
 export interface EmailJobData {
   to: string;
@@ -14,8 +15,21 @@ export interface EmailJobData {
 
 let worker: Worker | null = null;
 
-/** Case chat follow-ups (delayed emails, attachment cleanup). Its own Redis connection: workers block. */
-function startChatWorker() {
+// Each BullMQ Worker needs its OWN Redis connection (blocking commands). Concurrency is per queue.
+function startBackgroundWorkers() {
+  const cleanup = new Worker<CaseCleanupJob>(
+    'case-cleanup',
+    async (job) => {
+      const r = await processCaseCleanup(job.data);
+      console.log(`[CaseCleanup] ${job.data.caseNumber ?? job.data.caseId}: ${r.objectsRequested} object(s) deleted, ${r.objectsKept} kept (still referenced), ${r.notificationsRemoved} notification(s) removed`);
+      return r;
+    },
+    { connection: createWorkerConnection() as unknown as ConnectionOptions, concurrency: 3 },
+  );
+  cleanup.on('failed', (job, err) => console.error(`[CaseCleanup] job ${job?.id} attempt ${job?.attemptsMade} failed: ${err.message}`));
+  cleanup.on('error', (err) => console.error('[CaseCleanup] worker error:', err.message));
+
+  // Case chat follow-ups (delayed emails, attachment cleanup).
   const chat = new Worker<ChatJob>(
     'chat',
     async (job) => processChatJob(job.data),
@@ -23,30 +37,30 @@ function startChatWorker() {
   );
   chat.on('failed', (job, err) => console.error(`[Chat] ${job?.name} job ${job?.id} failed: ${err.message}`));
   chat.on('error', (err) => console.error('[Chat] worker error:', err.message));
+
+  const maintenance = new Worker(
+    'maintenance',
+    async (job) => processMaintenance(job.name),
+    { connection: createWorkerConnection() as unknown as ConnectionOptions, concurrency: 1 },
+  );
+  maintenance.on('failed', (job, err) => console.error(`[Maintenance] ${job?.name} failed: ${err.message}`));
+  maintenance.on('error', (err) => console.error('[Maintenance] worker error:', err.message));
+  scheduleMaintenance().catch((err) => console.error('[Maintenance] scheduling failed:', err.message));
+  console.log('[Worker] case-cleanup + chat + maintenance workers initialized');
 }
 
 if (process.env.NODE_ENV === 'production') {
   worker = createWorker();
-  startChatWorker();
+  startBackgroundWorkers();
 } else {
   // Prevent multiple worker instances across HMR reloads in development.
   // Store both the worker and its dedicated connection in global so they survive reloads.
   if (!(global as any).emailWorker) {
     (global as any).emailWorkerConnection = createWorkerConnection();
     (global as any).emailWorker = createWorker((global as any).emailWorkerConnection);
-    startChatWorker();
+    startBackgroundWorkers();
   }
   worker = (global as any).emailWorker;
-
-  if (!(global as any).cleanupInterval) {
-    setTimeout(() => {
-      runCleanup().catch(console.error);
-    }, 5000);
-
-    (global as any).cleanupInterval = setInterval(() => {
-      runCleanup().catch(console.error);
-    }, 60 * 60 * 1000);
-  }
 }
 
 function createWorker(conn = createWorkerConnection()) {
