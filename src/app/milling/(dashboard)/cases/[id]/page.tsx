@@ -219,20 +219,23 @@ export default function MillingCaseDetailPage({ params }: { params: Promise<{ id
 
   const flagMutation = useMutation({
     mutationFn: async (category: "case_issue" | "technical") => {
-      const res = await fetch("/api/milling/support", {
+      // Starts a support conversation for the centre, linked to this case
+      const res = await fetch("/api/support/tickets", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           subject: `${category === "technical" ? "Technical issue" : "Clarification requested"} · ${record?.caseNumber ?? id}`,
-          message: flagMessage || "No additional details provided.",
-          category,
+          message: flagMessage.trim() || "No additional details provided.",
+          category: category === "technical" ? "technical" : "case",
+          relatedCaseId: id,
+          source: "page",
         }),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Failed to raise flag");
       return res.json();
     },
     onSuccess: () => {
-      toast.success("Iconic Support notified");
+      toast.success("Iconic Support notified. Follow up under Support.");
       setFlagMessage("");
     },
     onError: (err: Error) => toast.error(err.message),

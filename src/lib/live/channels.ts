@@ -1,22 +1,30 @@
 import { isValidRoleForType, type UserRole } from '@/src/lib/auth/role'
+import { isAgentRole, isMillingCustomerRole } from '@/src/lib/support/constants'
+import { agentsChannel, labChannel as supportLabChannel } from '@/src/lib/support/channels'
 import { allLabsChannel, labChannel, staffChannel, userChannel } from './names'
 
 /** What changed, from a browser's point of view. Each area is one channel and one counter. */
-export type LiveArea = 'user' | 'lab' | 'labs' | 'staff'
+export type LiveArea = 'user' | 'lab' | 'labs' | 'staff' | 'support'
 
-/** Who a live stream belongs to. Phase 2 sessions hold only the user id, so this is read from the profile. */
-export type LiveSession = { userId: string; role: string; clientId: string | null }
+/**
+ * Who a live stream belongs to. Phase 2 sessions hold only the user id, so this is read from the profile.
+ * `clientId` is the lab (labs only); `supportAccountId` is whose support conversations they see: their lab,
+ * or a milling user's centre.
+ */
+export type LiveSession = { userId: string; role: string; clientId: string | null; supportAccountId: string | null }
 
-const CUSTOMER_ROLES = ['client', 'subuser'] as const
-/** Roles counted as "support is online" (same as the live branch's support agents). */
-const AGENT_ROLES = ['admin', 'qc', 'account_manager'] as const
+const LAB_ROLES = ['client', 'subuser'] as const
 
-export const isCustomerRole = (role: string | null | undefined) => (CUSTOMER_ROLES as readonly string[]).includes(role ?? '')
-export const isAgentRole = (role: string | null | undefined) => (AGENT_ROLES as readonly string[]).includes(role ?? '')
+/** Lab people (owner and sub-users). */
+export const isCustomerRole = (role: string | null | undefined) => (LAB_ROLES as readonly string[]).includes(role ?? '')
+/** Support agents: counted as "support is online", and they hear the support inbox. Consultants included. */
+export { isAgentRole }
+/** Internal staff (admin portal). */
+export const isStaffRole = (role: string | null | undefined) => isValidRoleForType('admin_portal', role as UserRole)
 
 /**
  * What a person may hear about: decided by the server, never by the browser.
- * Milling users get only their own channel for now (their bell); milling case lists come later.
+ * Milling users hear their own channel and their centre's support conversations; milling case lists come later.
  */
 export function channelsFor(session: LiveSession): Array<{ area: LiveArea; channel: string }> {
   const channels: Array<{ area: LiveArea; channel: string }> = [{ area: 'user', channel: userChannel(session.userId) }]
@@ -26,10 +34,17 @@ export function channelsFor(session: LiveSession): Array<{ area: LiveArea; chann
       { area: 'lab', channel: labChannel(session.clientId) },
       { area: 'labs', channel: allLabsChannel },
     )
+    if (session.supportAccountId) channels.push({ area: 'support', channel: supportLabChannel(session.supportAccountId) })
+    return channels
+  }
+  if (isMillingCustomerRole(session.role)) {
+    if (session.supportAccountId) channels.push({ area: 'support', channel: supportLabChannel(session.supportAccountId) })
     return channels
   }
   // An allow-list: a role nobody decided about hears nothing shared
-  if (!isValidRoleForType('admin_portal', session.role as UserRole)) return channels
+  if (!isStaffRole(session.role)) return channels
   channels.push({ area: 'staff', channel: staffChannel })
+  // Designers have no support access (decision D10)
+  if (isAgentRole(session.role)) channels.push({ area: 'support', channel: agentsChannel })
   return channels
 }

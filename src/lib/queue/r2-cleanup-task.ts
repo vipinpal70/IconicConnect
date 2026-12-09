@@ -4,6 +4,7 @@ import { caseFiles, casePreviewFiles, caseReferenceFiles, caseHoldFiles, cases }
 import { chatMessages } from '../../db/schema/chat';
 import { millingCenters } from '../../db/schema/milling';
 import { preferenceForms } from '../../db/schema/preference-form';
+import { supAttachments } from '../../db/schema/support';
 import { isNotNull } from 'drizzle-orm';
 import { R2_BUCKET } from '../r2';
 import { listAllR2Objects, deleteKeys, keyFromProxyUrl } from '../r2-objects';
@@ -37,6 +38,9 @@ import { listAllR2Objects, deleteKeys, keyFromProxyUrl } from '../r2-objects';
  *     sit inside preference_forms.payload (jsonb), so every string in it is checked
  *   - POST /api/admin/milling/centers/[id]/contract → RAW key (no proxy URL) in
  *                                          milling_centers.contract_doc_key
+ *   - POST /api/support/uploads         → RAW key `support/<account>/...` in sup_attachments.r2_key
+ *                                          (every status: a pending upload's row exists before
+ *                                          its object; unsent ones are removed by the support reaper)
  * If you add a new upload route, add its reference column to the `protect*` calls below
  * in the same commit — this file has already had two silent, live gaps found this way
  * (hold images, then milling contract docs) before this comment existed.
@@ -78,7 +82,7 @@ export async function runR2Cleanup(
   );
 
   // 1. Collect every R2 key referenced anywhere in the database.
-  const [attachmentRows, previewFileRows, referenceImageRows, holdFileRows, caseRows, chatRows, millingCenterRows, preferenceFormRows] = await Promise.all([
+  const [attachmentRows, previewFileRows, referenceImageRows, holdFileRows, caseRows, chatRows, millingCenterRows, preferenceFormRows, supportFileRows] = await Promise.all([
     db.select({ fileUrl: caseFiles.fileUrl }).from(caseFiles),
     db.select({ fileUrl: casePreviewFiles.fileUrl }).from(casePreviewFiles),
     db.select({ fileUrl: caseReferenceFiles.fileUrl }).from(caseReferenceFiles),
@@ -99,6 +103,7 @@ export async function runR2Cleanup(
       .from(millingCenters)
       .where(isNotNull(millingCenters.contractDocKey)),
     db.select({ payload: preferenceForms.payload }).from(preferenceForms),
+    db.select({ r2Key: supAttachments.r2Key }).from(supAttachments),
   ]);
 
   const referencedKeys = new Set<string>();
@@ -107,7 +112,7 @@ export async function runR2Cleanup(
     if (key) referencedKeys.add(key);
   };
   // For columns that store the raw R2 key directly (not a `/api/cases/files`
-  // proxy URL) — currently just milling_centers.contract_doc_key.
+  // proxy URL): milling_centers.contract_doc_key and sup_attachments.r2_key.
   const protectRawKey = (key: string | null | undefined) => {
     if (key) referencedKeys.add(key);
   };
@@ -123,6 +128,7 @@ export async function runR2Cleanup(
   });
   chatRows.forEach((r) => protect(r.fileUrl));
   millingCenterRows.forEach((r) => protectRawKey(r.contractDocKey));
+  supportFileRows.forEach((r) => protectRawKey(r.r2Key));
   preferenceFormRows.forEach((r) => proxyUrlsIn(r.payload).forEach(protect));
 
   console.log(`[R2 Cleanup] ${referencedKeys.size} R2 keys are referenced by the database.`);

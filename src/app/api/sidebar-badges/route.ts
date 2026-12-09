@@ -5,7 +5,6 @@ import { db } from '@/src/db'
 import { cases } from '@/src/db/schema/case'
 import { profiles } from '@/src/db/schema/profile'
 import { offers, offerClaims } from '@/src/db/schema/offer'
-import { supportTickets } from '@/src/db/schema/support-ticket'
 import { invoices } from '@/src/db/schema/invoice'
 import { tutorials } from '@/src/db/schema/tutorial'
 import { notifications } from '@/src/db/schema/notification'
@@ -19,23 +18,41 @@ import { versionKey } from '@/src/lib/live/names'
 import { clearUserBadge } from '@/src/lib/live/publish'
 import { liveSessionFor } from '@/src/lib/live/session'
 import { redis } from '@/src/lib/redis'
+import { getSummary } from '@/src/lib/support/queries'
+import { isAgentRole, isCustomerRole as isSupportCustomerRole } from '@/src/lib/support/constants'
+import { supportAccountOf, type AccountProfile } from '@/src/lib/support/accounts'
 
 /** Where this person's event counters stand: read before the counts, so a later change can't be hidden. */
 async function badgeVersion(userId: string): Promise<string | null> {
   try {
     const session = await liveSessionFor(userId)
     if (!session) return null
-    return (await redis.mget(channelsFor(session).map((c) => versionKey(c.channel)))).map((v) => v ?? '0').join('.')
+    // Support has its own dot (below), computed fresh: its events don't invalidate the other badges
+    const keys = channelsFor(session).filter((c) => c.area !== 'support').map((c) => versionKey(c.channel))
+    return (await redis.mget(keys)).map((v) => v ?? '0').join('.')
   } catch {
     return null
   }
 }
 
-/**
- * Cached per person until one of their event counters moves. Short TTL as well: the support dot has no live
- * events yet (Phase G), so it may only be this many seconds behind.
- */
+/** Cached per person until one of their event counters moves, and for at most this many seconds. */
 const BADGES_TTL = 15
+
+/**
+ * Support: something is waiting for this person (same counts as the support pages): labs, milling centres and
+ * support agents. Nothing for designers.
+ */
+async function supportDot(profile: AccountProfile): Promise<{ support?: boolean }> {
+  const clientId = supportAccountOf(profile)
+  if (!isAgentRole(profile.role) && !(isSupportCustomerRole(profile.role) && clientId)) return {}
+  try {
+    const summary = await getSummary({ id: profile.id, role: profile.role, clientId })
+    return { support: summary.unread + summary.newCount > 0 }
+  } catch (err) {
+    console.error('[sidebar-badges GET] support:', JSON.stringify(describeDbError(err)))
+    return { support: false } // cosmetic: never takes the other dots down
+  }
+}
 
 async function getOne(query: Promise<{ count: number }[]>): Promise<boolean> {
   const [row] = await query
@@ -50,7 +67,14 @@ export async function GET() {
     const cacheKey = `sidebar-badges:${user.id}`
     const version = await badgeVersion(user.id)
     const cached = version ? await getCachedData<{ version: string; badges: Record<string, boolean> }>(cacheKey) : null
-    if (cached && cached.version === version) return NextResponse.json(cached.badges)
+    if (cached && cached.version === version) {
+      const [me] = await db
+        .select({ id: profiles.id, role: profiles.role, createdBy: profiles.createdBy, millingCenterId: profiles.millingCenterId })
+        .from(profiles)
+        .where(eq(profiles.id, user.id))
+        .limit(1)
+      return NextResponse.json({ ...cached.badges, ...(me ? await supportDot(me) : {}) })
+    }
 
     const profileResult = await db.select().from(profiles).where(eq(profiles.id, user.id)).limit(1)
     const profile = profileResult[0]
@@ -90,14 +114,6 @@ export async function GET() {
           .where(and(eq(profiles.role, 'client'), gt(profiles.createdAt, getSince('clients'))))
       )
 
-      // Support — new support tickets
-      setBadge('support', 
-        db
-          .select({ count: count() })
-          .from(supportTickets)
-          .where(gt(supportTickets.createdAt, getSince('support')))
-      )
-
       // Billing — new invoices generated
       setBadge('billing', 
         db
@@ -130,16 +146,6 @@ export async function GET() {
           .select({ count: count() })
           .from(cases)
           .where(and(eq(cases.clientId, clientId), gt(cases.updatedAt, getSince('cases'))))
-      )
-
-      // Support — own tickets with updates
-      setBadge('support', 
-        db
-          .select({ count: count() })
-          .from(supportTickets)
-          .where(
-            and(eq(supportTickets.clientId, clientId), gt(supportTickets.updatedAt, getSince('support')))
-          )
       )
 
       // Billing — new invoices issued to this client
@@ -180,10 +186,10 @@ export async function GET() {
     if (failed.length) {
       console.error('[sidebar-badges GET] degraded badges:', JSON.stringify(degraded))
       // A partial answer is not cached.
-      return NextResponse.json(badge, { headers: { 'X-Badge-Degraded': failed.join(',') } })
+      return NextResponse.json({ ...badge, ...(await supportDot(profile)) }, { headers: { 'X-Badge-Degraded': failed.join(',') } })
     }
     if (version) await setCachedData(cacheKey, { version, badges: badge }, BADGES_TTL)
-    return NextResponse.json(badge)
+    return NextResponse.json({ ...badge, ...(await supportDot(profile)) })
   } catch (err) {
     // Say WHY in the log (code + Postgres message, no SQL params) and tell clients to back off briefly.
     console.error('[sidebar-badges GET] FAILED:', JSON.stringify(describeDbError(err)))

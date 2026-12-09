@@ -5,12 +5,16 @@ import { MillingSidebar } from "@/src/components/MillingSidebar";
 import { Bell } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { cn } from "@/src/lib/utils";
+import { SupportWidget } from "@/src/components/support/SupportWidget";
 import { useQuery } from "@tanstack/react-query";
 import { useAppLive } from "@/src/hooks/useAppLive";
 import { usePollInterval } from "@/src/lib/live/client";
 
 export function MillingLayout({ children }: { children: React.ReactNode }) {
-  useAppLive(); // live bell
+  useAppLive(); // live bell and support updates
+  const pathname = usePathname();
   const { data: unreadData } = useQuery({
     queryKey: ['notifications-unread-count'],
     queryFn: async () => {
@@ -43,9 +47,12 @@ export function MillingLayout({ children }: { children: React.ReactNode }) {
               </Link>
             </div>
           </header>
-          <main className="flex-1 overflow-auto p-6 bg-white">{children}</main>
+          {/* Room for the floating support button; the Support page has none */}
+          <main className={cn("flex-1 overflow-auto p-6 bg-white", !pathname?.startsWith("/milling/support") && "pb-24")}>{children}</main>
         </div>
       </div>
+      {/* Floating support chat on every milling page (support-system.md §7b) */}
+      <SupportWidget supportHref="/milling/support" />
     </SidebarProvider>
   );
 }

@@ -203,12 +203,13 @@ function getHomeRoute(role: string | undefined, createdBy: string | null | undef
 }
 
 // Milling-centre accounts are third-party partners: they get their own portal and a narrow set of
-// shared endpoints — NOT the general /api/cases surface, support, offers, tutorials or preference forms.
+// shared endpoints — NOT the general /api/cases surface, offers, tutorials or preference forms.
 // (The one case endpoint they use is /api/cases/<uuid>; the handler additionally checks assignment.)
+// Support: the centre's own conversations; the support handlers scope every query to the centre.
 const MILLING_SHARED_PATHS = [
   '/auth/verify', '/auth/reset-password', '/auth/forgot-password',
   '/profile', '/api/profile', '/notifications', '/api/notifications',
-  '/api/notification-preferences', '/api/sidebar-badges', '/api/live',
+  '/api/notification-preferences', '/api/sidebar-badges', '/api/live', '/api/support',
 ]
 const CASE_DETAIL_PATH = /^\/api\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -225,6 +226,8 @@ function isAllowedPath(role: string | undefined, pathname: string, createdBy: st
   if (role === 'milling_admin' || role === 'milling_production' || role === 'milling_support') {
     return isAllowedMillingPath(pathname)
   }
+  // Designers have no support access (support-system.md, decision D10); the handlers refuse them too
+  if (role === 'designer' && pathname.startsWith('/api/support')) return false
 
   // Publicly accessible paths for logged in users (must be checked before role check)
   if (
@@ -277,15 +280,25 @@ function isAllowedPath(role: string | undefined, pathname: string, createdBy: st
         pathname.startsWith('/api/preference-forms')
       )
     case 'qc':
-    case 'designer':
       return (
         pathname.startsWith('/dashboard') ||
         pathname.startsWith('/cases') ||
         pathname.startsWith('/case') ||
         pathname.startsWith('/analytics') ||
         pathname === '/support' ||
-        pathname.startsWith('/admin/support') ||
-        pathname.startsWith('/api/admin/support') ||
+        pathname.startsWith('/api/admin/members') ||
+        pathname === '/api/admin/clients/options' ||
+        pathname.startsWith('/api/admin/milling') ||
+        pathname.startsWith('/api/tutorials') ||
+        pathname.startsWith('/api/offers')
+      )
+    // Designers have no support access (support-system.md, decision D10)
+    case 'designer':
+      return (
+        pathname.startsWith('/dashboard') ||
+        pathname.startsWith('/cases') ||
+        pathname.startsWith('/case') ||
+        pathname.startsWith('/analytics') ||
         pathname.startsWith('/api/admin/members') ||
         pathname === '/api/admin/clients/options' ||
         pathname.startsWith('/api/admin/milling') ||
@@ -300,8 +313,6 @@ function isAllowedPath(role: string | undefined, pathname: string, createdBy: st
         pathname.startsWith('/case') ||
         pathname.startsWith('/analytics') ||
         pathname === '/support' ||
-        pathname.startsWith('/admin/support') ||
-        pathname.startsWith('/api/admin/support') ||
         pathname.startsWith('/api/admin/members') ||
         pathname === '/api/admin/clients/options' ||
         pathname.startsWith('/api/tutorials') ||
