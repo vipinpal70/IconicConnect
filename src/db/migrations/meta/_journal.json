@@ -414,6 +414,13 @@
       "when": 1793040500000,
       "tag": "0063_chat_edit_delete",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1793040600000,
+      "tag": "0064_annotations",
+      "breakpoints": true
     }
   ]
 }

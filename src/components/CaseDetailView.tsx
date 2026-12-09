@@ -52,7 +52,23 @@ import {
 	canClientCancelCase,
 } from "@/src/lib/case-utils";
 import { fetchProfileWithCache } from "@/src/lib/profile-cache";
-import { Upload, Trash2, ChevronLeft, ChevronRight } from "lucide-react";
+import { Upload, Trash2, ChevronLeft, ChevronRight, Box } from "lucide-react";
+import dynamic from "next/dynamic";
+import { createPortal } from "react-dom";
+import { Case3DPreviewPanel } from "@/src/components/viewer3d/Case3DPreviewPanel";
+import {
+	fileNameFromUrl,
+	isPreviewable3DFile,
+	type Model3DSource,
+} from "@/src/components/viewer3d/preview-sources";
+
+// The 3D viewer (three.js) is large: load it only when someone opens a model, and start loading on hover.
+const loadDental3DViewer = () => import("@/src/components/viewer3d/Dental3DViewer");
+const Dental3DViewer = dynamic(() => loadDental3DViewer().then((mod) => mod.Dental3DViewer), { ssr: false });
+const preloadDental3DViewer = () => void loadDental3DViewer().catch(() => {});
+
+// A lab sees the design output only once it has been sent to them.
+const DESIGN_RELEASED_STATUSES = ["submitted_to_client", "approved", "delivered"];
 import type { RoutingResult } from "@/src/lib/milling/routing-engine";
 import { uploadFileInChunks } from "@/src/lib/upload-utils";
 import { HoldImagesField, type PendingHoldImage } from "@/src/components/HoldImagesField";
@@ -145,7 +161,7 @@ function ThreeShapeImportPanel({ data }: { data: Record<string, unknown> }) {
 
 const getPreviewFileType = (
 	url: string | null | undefined,
-): "html" | "image" | "zip" | "other" => {
+): "html" | "image" | "zip" | "3d" | "other" => {
 	if (!url) return "other";
 	try {
 		const decoded = decodeURIComponent(url);
@@ -161,6 +177,7 @@ const getPreviewFileType = (
 		const extIdx = target.lastIndexOf(".");
 		if (extIdx !== -1) {
 			const ext = target.substring(extIdx).toLowerCase();
+			if ([".stl", ".ply", ".obj", ".dcm", ".off", ".3mf", ".glb", ".gltf"].includes(ext)) return "3d";
 			if ([".html", ".htm"].includes(ext)) return "html";
 			if (
 				[
@@ -420,6 +437,8 @@ export function CaseDetailView({
 	const chatRef = useRef<HTMLDivElement>(null);
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [previewCarouselIndex, setPreviewCarouselIndex] = useState(0);
+	const [is3DViewerModalOpen, setIs3DViewerModalOpen] = useState(false);
+	const [active3DSourceId, setActive3DSourceId] = useState<string | null>(null);
 	const [replacingPreviewId, setReplacingPreviewId] = useState<string | null>(
 		null,
 	);
@@ -822,6 +841,55 @@ export function CaseDetailView({
 	const previewFiles = previewFilesResponse?.data || [];
 	const referenceImages = referenceFilesResponse?.data || [];
 	const holdImages = holdImagesResponse?.data || [];
+	const caseModelFiles = files.filter((file) => isPreviewable3DFile(file.fileName));
+
+	// 3D previews, kept strictly apart so users always know what they are looking at:
+	//   Case Submission – files the lab uploaded with the case
+	//   Design Output   – the final design file and design previews from the designer / QC
+	const canSeeDesignOutput =
+		chatSide === "admin" || (caseRecord ? DESIGN_RELEASED_STATUSES.includes(caseRecord.status) : false);
+	const submission3DSources: Model3DSource[] = caseModelFiles.map((file, _index, all) => ({
+		id: `submission-${file.id}`,
+		kind: "case-submission",
+		title: all.length > 1 ? "Lab upload" : "Lab scan",
+		fileName: file.fileName,
+		url: file.fileUrl,
+		uploadedAt: file.createdAt,
+		fileSize: file.fileSize,
+	}));
+	const outputFileName = caseRecord?.outputFile ? fileNameFromUrl(caseRecord.outputFile) : null;
+	const design3DSources: Model3DSource[] = [
+		...(caseRecord?.outputFile && outputFileName && isPreviewable3DFile(outputFileName)
+			? [
+					{
+						id: "design-final",
+						kind: "design-output" as const,
+						title: "Final design file",
+						fileName: outputFileName,
+						url: caseRecord.outputFile,
+						uploadedAt: null,
+						fileSize: null,
+					},
+				]
+			: []),
+		...previewFiles
+			.filter((file) => ["3d", "zip"].includes(getPreviewFileType(file.fileUrl)))
+			.map((file) => ({
+				id: `design-preview-${file.id}`,
+				kind: "design-output" as const,
+				title: "Design preview",
+				fileName: file.fileName,
+				url: file.fileUrl,
+				uploadedAt: file.createdAt,
+				fileSize: file.fileSize,
+			})),
+	];
+	const viewer3DSources = [...submission3DSources, ...(canSeeDesignOutput ? design3DSources : [])];
+	const show3DPreviewPanel = caseModelFiles.length > 0 || (canSeeDesignOutput && design3DSources.length > 0);
+	const open3DPreview = (sourceId: string) => {
+		setActive3DSourceId(sourceId);
+		setIs3DViewerModalOpen(true);
+	};
 
 	// Changes by other people show at once. A moment later, so that the activity entry of the change is there too.
 	useEffect(() => {
@@ -1438,6 +1506,17 @@ export function CaseDetailView({
 
 					{/* Full Width Section: Attachments & Case Chat */}
 					<div className="space-y-4">
+						{show3DPreviewPanel && (
+							<Case3DPreviewPanel
+								submissionSources={submission3DSources}
+								designSources={design3DSources}
+								expiredSubmissionCount={0}
+								canSeeDesignOutput={canSeeDesignOutput}
+								isInternal={chatSide === "admin"}
+								onOpen={open3DPreview}
+								onIntent={preloadDental3DViewer}
+							/>
+						)}
 						{(chatSide === "admin" ||
 							["submitted_to_client", "approved", "delivered"].includes(
 								caseRecord.status,
@@ -1535,11 +1614,25 @@ export function CaseDetailView({
 																			<p className="text-xs text-muted-foreground mt-1">
 																				{fileType === "image"
 																					? "Image preview of the designed case."
-																					: "HTML interactive 3D rendering of the case."}
+																					: fileType === "3d"
+																						? "3D dental CAD model. Open it to view and mark it up."
+																						: "HTML interactive 3D rendering of the case."}
 																				{total > 1 ? ` · ${activeIndex + 1} of ${total}` : ""}
 																			</p>
 																		</div>
 																		<div className="flex items-center gap-1.5 shrink-0">
+																			{fileType === "3d" && (
+																				<Button
+																					size="sm"
+																					variant="outline"
+																					onPointerEnter={preloadDental3DViewer}
+																					onFocus={preloadDental3DViewer}
+																					onClick={() => open3DPreview(`design-preview-${activeFile.id}`)}
+																					className="text-xs h-7 gap-1 text-blue-600 border-blue-200 hover:bg-blue-50"
+																				>
+																					<Box className="h-3.5 w-3.5" /> View in 3D
+																				</Button>
+																			)}
 																			<a
 																				href={activeFile.fileUrl}
 																				target="_blank"
@@ -1589,6 +1682,16 @@ export function CaseDetailView({
 																					alt={activeFile.fileName}
 																					className="max-w-full max-h-[600px] object-contain p-2"
 																				/>
+																			) : fileType === "3d" ? (
+																				<Button
+																					variant="secondary"
+																					onPointerEnter={preloadDental3DViewer}
+																					onFocus={preloadDental3DViewer}
+																					onClick={() => open3DPreview(`design-preview-${activeFile.id}`)}
+																					className="gap-2"
+																				>
+																					<Box className="h-4 w-4" /> Open in the 3D viewer
+																				</Button>
 																			) : (
 																				<iframe
 																					// allow-same-origin is safe only because HTML previews are redirected to R2's origin
@@ -1653,7 +1756,7 @@ export function CaseDetailView({
 																				{file.fileName}
 																			</h4>
 																			<p className="text-xs text-muted-foreground mt-1">
-																				ZIP archive containing preview assets.
+																				ZIP archive containing 3D scan or preview assets.
 																			</p>
 																		</div>
 																		{chatSide === "admin" && file.id !== "legacy" && (
@@ -1668,13 +1771,23 @@ export function CaseDetailView({
 																			</button>
 																		)}
 																	</div>
-																	<div className="mt-4">
+																	<div className="mt-4 flex gap-2">
+																		<Button
+																			size="sm"
+																			variant="outline"
+																			onPointerEnter={preloadDental3DViewer}
+																			onFocus={preloadDental3DViewer}
+																			onClick={() => open3DPreview(`design-preview-${file.id}`)}
+																			className="flex-1 gap-2 border-blue-200 text-blue-700 hover:bg-blue-50"
+																		>
+																			<Box className="h-4 w-4" /> View in 3D
+																		</Button>
 																		<a
 																			href={file.fileUrl}
 																			download
 																			target="_blank"
 																			rel="noreferrer"
-																			className="w-full block"
+																			className="flex-1 block"
 																		>
 																			<Button
 																				size="sm"
@@ -2129,6 +2242,23 @@ export function CaseDetailView({
 					)}
 				</DialogContent>
 			</Dialog>
+
+			{/* 3D viewer, full screen */}
+			{is3DViewerModalOpen &&
+				typeof document !== "undefined" &&
+				createPortal(
+					<div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-sm">
+						<Dental3DViewer
+							caseId={caseId}
+							caseNumber={caseRecord.caseNumber || undefined}
+							sources={viewer3DSources}
+							initialSourceId={active3DSourceId ?? undefined}
+							onClose={() => setIs3DViewerModalOpen(false)}
+							isFullScreenDefault={true}
+						/>
+					</div>,
+					document.body,
+				)}
 		</div>,
 	);
 }
