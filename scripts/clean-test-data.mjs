@@ -1,8 +1,4 @@
 import 'dotenv/config'
-if (typeof globalThis.WebSocket === 'undefined') {
-  globalThis.WebSocket = class {};
-}
-import { createClient } from '@supabase/supabase-js'
 import { S3Client, ListObjectsV2Command, DeleteObjectsCommand } from '@aws-sdk/client-s3'
 import postgres from 'postgres'
 import fs from 'node:fs'
@@ -10,10 +6,9 @@ import path from 'node:path'
 import readline from 'node:readline'
 import IORedis from 'ioredis'
 
-// Full-reset script — wipes Supabase Auth, every table in the Postgres
-// `public` schema (structure/migrations stay intact — only rows go),
-// Redis, the Cloudflare R2 bucket, the Supabase Storage `case-files`
-// bucket, and local case_data/ files. This is the ONLY thing this script
+// Full-reset script — wipes every table in the Postgres `public` schema
+// (structure/migrations stay intact — only rows go; sign-in accounts live
+// there too), Redis, the Cloudflare R2 bucket, and local case_data/ files. This is the ONLY thing this script
 // does; there is no partial/selective mode. Irreversible — everything
 // below exists to make sure that's never a surprise.
 //
@@ -47,16 +42,13 @@ async function confirm() {
   console.log('  FULL RESET — this deletes ALL DATA, permanently')
   console.log('=====================================================')
   console.log(`  Postgres target : ${process.env.DATABASE_URL ? redactedDbTarget(process.env.DATABASE_URL) : '(DATABASE_URL not set)'}`)
-  console.log(`  Supabase project: ${process.env.NEXT_PUBLIC_SUPABASE_URL || '(not set)'}`)
   console.log(`  R2 bucket       : ${process.env.R2_BUCKET || '(not set)'}`)
   console.log(`  Redis           : ${process.env.REDIS_URL ? new URL(process.env.REDIS_URL).hostname : '(not set)'}`)
   console.log('-----------------------------------------------------')
   console.log('  This will permanently remove:')
-  console.log('   - every Supabase Auth user')
-  console.log('   - every row in every table in the Postgres public schema')
+  console.log('   - every row in every table in the Postgres public schema (accounts included)')
   console.log('   - the entire Redis cache')
   console.log('   - every object in the R2 bucket above')
-  console.log('   - every object in the Supabase Storage "case-files" bucket')
   console.log('   - the local case_data/ directory')
   console.log('=====================================================\n')
 
@@ -81,43 +73,6 @@ async function confirm() {
   }
   console.log('')
   return true
-}
-
-async function cleanSupabaseAuth() {
-  console.log('--- Supabase Auth ---')
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!supabaseUrl || !supabaseServiceKey) {
-    console.warn('⚠️  SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not found. Skipping auth user deletion.\n')
-    return
-  }
-
-  const supabase = createClient(supabaseUrl, supabaseServiceKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  })
-
-  console.log('Fetching users from Supabase Auth...')
-  const { data, error } = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 })
-  if (error) throw error
-
-  const users = data?.users || []
-  console.log(`Found ${users.length} user(s).`)
-
-  if (dryRun) {
-    console.log('DRY RUN — no users deleted.\n')
-    return
-  }
-
-  for (const user of users) {
-    console.log(`Deleting user: ${user.email} (${user.id})...`)
-    const { error: deleteError } = await supabase.auth.admin.deleteUser(user.id)
-    if (deleteError) {
-      console.error(`❌ Failed to delete user ${user.email}:`, deleteError.message)
-    } else {
-      console.log(`✅ Deleted user ${user.email}`)
-    }
-  }
-  console.log('')
 }
 
 async function cleanPostgres() {
@@ -238,62 +193,6 @@ async function cleanR2Bucket() {
   console.log(`✅ Deleted ${deleted}/${keys.length} R2 object(s).\n`)
 }
 
-async function listAllStorageFiles(supabase, bucket, dirPath = '') {
-  const { data, error } = await supabase.storage.from(bucket).list(dirPath, { limit: 1000 })
-  if (error) throw error
-
-  let files = []
-  for (const entry of data ?? []) {
-    const fullPath = dirPath ? `${dirPath}/${entry.name}` : entry.name
-    // A Supabase Storage "folder" entry has no id/metadata — recurse into it.
-    if (entry.id === null) {
-      files = files.concat(await listAllStorageFiles(supabase, bucket, fullPath))
-    } else {
-      files.push(fullPath)
-    }
-  }
-  return files
-}
-
-async function cleanSupabaseStorage() {
-  console.log('--- Supabase Storage ("case-files" bucket) ---')
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!supabaseUrl || !supabaseServiceKey) {
-    console.warn('⚠️  SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not found. Skipping Supabase Storage cleanup.\n')
-    return
-  }
-
-  const supabase = createClient(supabaseUrl, supabaseServiceKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  })
-
-  console.log('Listing files in "case-files"...')
-  const files = await listAllStorageFiles(supabase, 'case-files')
-  console.log(`Found ${files.length} file(s).`)
-
-  if (dryRun) {
-    console.log('DRY RUN — no Supabase Storage files deleted.\n')
-    return
-  }
-  if (files.length === 0) {
-    console.log('')
-    return
-  }
-
-  let deleted = 0
-  for (let i = 0; i < files.length; i += 100) {
-    const batch = files.slice(i, i + 100)
-    const { data, error } = await supabase.storage.from('case-files').remove(batch)
-    if (error) {
-      console.error('❌ Failed to delete a batch of Supabase Storage files:', error.message)
-    } else {
-      deleted += data?.length ?? batch.length
-    }
-  }
-  console.log(`✅ Deleted ${deleted}/${files.length} Supabase Storage file(s).\n`)
-}
-
 async function cleanLocalFiles() {
   console.log('--- Local case_data/ ---')
   const caseDataDir = path.join(process.cwd(), 'case_data')
@@ -326,11 +225,9 @@ async function main() {
   console.log(`=== ${dryRun ? 'Dry Run' : 'Full Reset'} Starting ===\n`)
 
   const steps = [
-    cleanSupabaseAuth,
     cleanPostgres,
     cleanRedis,
     cleanR2Bucket,
-    cleanSupabaseStorage,
     cleanLocalFiles,
   ]
 

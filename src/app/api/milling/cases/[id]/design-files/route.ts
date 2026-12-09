@@ -2,9 +2,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { and, eq } from 'drizzle-orm'
 import { db } from '@/src/db'
 import { cases, casePreviewFiles } from '@/src/db/schema/case'
+import { profiles } from '@/src/db/schema/profile'
 import { millingCaseAssignments } from '@/src/db/schema/milling'
 import { requireMillingUser } from '@/src/lib/milling/portal-guard'
-import { createClient } from '@/src/lib/supabase/server'
+import { putLabFile } from '@/src/lib/r2-put'
+import { caseScopedStorageName } from '@/src/lib/case-file-keys'
+import { storageFolder } from '@/src/lib/security/storage-rules'
 import { logActivity } from '@/src/lib/activity-log'
 import { invalidateCasesCache, deleteCachedData } from '@/src/lib/redis-cache'
 
@@ -12,9 +15,9 @@ import { invalidateCasesCache, deleteCachedData } from '@/src/lib/redis-cache'
 // §6.2. Separate from /api/milling/cases/[id]/files (which is scoped to the
 // PRODUCTION leg — manufacturing/QC photos) since this is design-leg-only and
 // writes to cases.outputFile/previewFile (or case_preview_files) instead of
-// case_files. Reuses the same Supabase-storage upload mechanism the existing
-// production files route already uses, rather than the R2 chunked-upload flow
+// case_files. A plain form upload to R2 (small files), not the chunked flow
 // (/api/cases/upload), which only resolves a clientId for admin/client roles.
+// Files go under the case's lab folder at a case-scoped key, like staff outputs.
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -36,6 +39,10 @@ export async function POST(
     }
 
     const [caseForCache] = await db.select({ clientId: cases.clientId }).from(cases).where(eq(cases.id, id)).limit(1)
+    const [lab] = caseForCache
+      ? await db.select({ id: profiles.id, role: profiles.role, labName: profiles.labName }).from(profiles).where(eq(profiles.id, caseForCache.clientId)).limit(1)
+      : []
+    if (!lab) return NextResponse.json({ error: 'Lab not found for case' }, { status: 400 })
 
     const formData = await req.formData()
     const file = formData.get('file') as File | null
@@ -46,18 +53,13 @@ export async function POST(
       return NextResponse.json({ error: 'No file provided' }, { status: 400 })
     }
 
-    const supabase = await createClient()
-    const fileExt = file.name.split('.').pop()
-    const fileName = `${id}/design-${kind}-${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`
-
-    const { error: uploadError } = await supabase.storage.from('case-files').upload(fileName, file)
-    if (uploadError) {
-      console.error('Supabase upload error:', uploadError)
+    let fileUrl: string
+    try {
+      fileUrl = await putLabFile(storageFolder(lab), caseScopedStorageName(kind, id, file.name.replace(/[\\/]/g, '_')), file)
+    } catch (uploadError) {
+      console.error('R2 upload error:', uploadError)
       return NextResponse.json({ error: 'Failed to upload file to storage' }, { status: 500 })
     }
-
-    const { data: publicUrlData } = supabase.storage.from('case-files').getPublicUrl(fileName)
-    const fileUrl = publicUrlData.publicUrl
 
     if (kind === 'output') {
       await db

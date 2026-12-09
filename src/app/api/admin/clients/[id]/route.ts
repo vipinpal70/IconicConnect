@@ -163,7 +163,7 @@ export async function PATCH(
 // DELETE /api/admin/clients/[id] — permanently remove a client: every
 // sub-user, case, file record, invoice, support ticket/callback, and
 // activity-log entry linked to them, plus their (and their sub-users')
-// Supabase Auth login. Irreversible — the admin UI gates this behind a
+// sign-in account. Irreversible — the admin UI gates this behind a
 // confirmation dialog; there is no history-preserving fallback here anymore.
 // Use PATCH { status: 'inactive' } to block access while keeping history.
 export async function DELETE(
@@ -211,7 +211,7 @@ export async function DELETE(
     if (result.authDeleteErrors.length > 0) {
       return NextResponse.json({
         success: true,
-        warning: `Client data was deleted, but ${result.authDeleteErrors.length} login(s) could not be removed from Supabase Auth. Check server logs and remove them manually if needed.`,
+        warning: `Client data was deleted, but ${result.authDeleteErrors.length} login(s) could not be removed. Check server logs and remove them manually if needed.`,
       })
     }
 

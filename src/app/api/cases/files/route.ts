@@ -7,7 +7,8 @@ import { isValidRoleForType } from '@/src/lib/auth/role';
 import { GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { r2, R2_BUCKET } from '@/src/lib/r2';
-import { keyRecords, labCanUseKey, labOf } from '@/src/lib/storage-access';
+import { keyRecords, labCanUseKey, labOf, millingCanUseKey } from '@/src/lib/storage-access';
+import { MILLING_ROLES } from '@/src/lib/milling/portal-guard';
 import { displayFileName } from '@/src/lib/case-file-keys';
 import { isCaseFileKey } from '@/src/lib/security/storage-rules';
 
@@ -56,6 +57,9 @@ export async function GET(req: NextRequest) {
       profile.role === 'account_manager'
     ) {
       allowed = true;
+    } else if ((MILLING_ROLES as readonly string[]).includes(profile.role)) {
+      // Milling centres: files of the cases assigned to them (read only; DELETE below has no milling branch)
+      allowed = Boolean(profile.millingCenterId) && (await millingCanUseKey(profile.millingCenterId!, key));
     } else {
       const lab = await labOf(profile);
       allowed = lab !== null && (await labCanUseKey(lab, key));

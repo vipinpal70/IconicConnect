@@ -205,12 +205,14 @@ function getHomeRoute(role: string | undefined, createdBy: string | null | undef
 // Milling-centre accounts are third-party partners: they get their own portal and a narrow set of
 // shared endpoints — NOT the general /api/cases surface, offers, tutorials or preference forms.
 // (The one case endpoint they use is /api/cases/<uuid>; the handler additionally checks assignment.)
+// File downloads: /api/cases/files serves them only files of cases assigned to their centre (GET only).
 // Support: the centre's own conversations; the support handlers scope every query to the centre.
 const MILLING_SHARED_PATHS = [
   '/auth/verify', '/auth/reset-password', '/auth/forgot-password',
   '/profile', '/api/profile', '/notifications', '/api/notifications',
   '/api/notification-preferences', '/api/sidebar-badges', '/api/live', '/api/support',
 ]
+const CASE_FILES_PATH = '/api/cases/files'
 const CASE_DETAIL_PATH = /^\/api\/cases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function isAllowedMillingPath(pathname: string): boolean {
@@ -218,6 +220,7 @@ function isAllowedMillingPath(pathname: string): boolean {
     pathname.startsWith('/milling') ||
     pathname.startsWith('/api/milling') ||
     CASE_DETAIL_PATH.test(pathname) ||
+    pathname === CASE_FILES_PATH ||
     MILLING_SHARED_PATHS.some((p) => pathname === p || pathname.startsWith(p + '/'))
   )
 }

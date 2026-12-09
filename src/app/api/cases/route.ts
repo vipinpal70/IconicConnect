@@ -17,6 +17,8 @@ import { parseCatalogServiceType, getPriceListForClient, type CatalogServiceType
 import { getRequiredServiceSelections } from '@/src/lib/case-hierarchy';
 import { labCanUseFileUrl } from '@/src/lib/storage-access';
 import { storageFolder } from '@/src/lib/security/storage-rules';
+import { putLabFile } from '@/src/lib/r2-put';
+import { uploadStorageName } from '@/src/lib/case-file-keys';
 import { resolveDuplicates, normalizeCaseFileName, type ActiveCaseKey } from '@/src/lib/case-duplicate';
 import { lightStaffBadge, MAX_CASE_IDS } from '@/src/lib/live/publish';
 
@@ -429,27 +431,19 @@ export async function POST(req: NextRequest) {
           fileSize: caseData.uploadedFile.fileSize ? Number(caseData.uploadedFile.fileSize) : null,
         });
       } else if (file) {
-        // Legacy/Direct fallback upload
-        const storagePath = `case_data/${labName}/${caseNumber}/${file.name}`;
-
-        const { error: uploadError } = await supabase
-          .storage
-          .from('case-files')
-          .upload(storagePath, file, { upsert: true });
-
-        if (uploadError) {
+        // Legacy/Direct fallback upload (R2; was Supabase Storage)
+        let fileUrl: string | null = null;
+        try {
+          fileUrl = await putLabFile(labName, uploadStorageName(file.name.replace(/[\\/]/g, '_')), file);
+        } catch (uploadError) {
           console.error(`Failed to upload file for case ${caseNumber}:`, uploadError);
-        } else {
-          const { data: publicUrlData } = supabase
-            .storage
-            .from('case-files')
-            .getPublicUrl(storagePath);
-
+        }
+        if (fileUrl) {
           await db.insert(caseFiles).values({
             caseId: insertedCase.id,
             uploadedBy: user.id,
             fileName: file.name,
-            fileUrl: publicUrlData.publicUrl,
+            fileUrl,
             fileType: file.type,
             fileSize: file.size,
           });

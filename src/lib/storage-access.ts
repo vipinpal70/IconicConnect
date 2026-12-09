@@ -71,6 +71,28 @@ export async function labCanUseKey(lab: StorageLab, key: string): Promise<boolea
   return canLabUseKey({ key, lab, records, folderIsAnotherLabs })
 }
 
+/**
+ * A milling centre may read a file only when it is one of the files its case page shows (the case's
+ * scans and milling uploads, preview files, output and preview), on a case assigned to the centre for
+ * design or production. Chat, reference, hold and teeth-library files stay with the lab and staff.
+ */
+export async function millingCanUseKey(millingCenterId: string, key: string): Promise<boolean> {
+  if (!isCaseFileKey(key)) return false
+  const url = proxyUrlForKey(key)
+  const rows = await db.execute<{ ok: number }>(sql`
+    SELECT 1 AS ok FROM milling_case_assignments a
+    WHERE (a.design_center_id = ${millingCenterId} OR a.production_center_id = ${millingCenterId})
+      AND a.case_id IN (
+        SELECT case_id FROM case_files WHERE file_url = ${url}
+        UNION SELECT case_id FROM case_preview_files WHERE file_url = ${url}
+        UNION SELECT id FROM cases WHERE output_file = ${url}
+        UNION SELECT id FROM cases WHERE preview_file = ${url}
+      )
+    LIMIT 1
+  `)
+  return Array.from(rows).length > 0
+}
+
 /** A file link sent for this lab: one of our own links, to a file the lab may use. */
 export async function labCanUseFileUrl(lab: StorageLab, url: unknown): Promise<boolean> {
   if (!isSafeStoredFileUrl(url)) return false
