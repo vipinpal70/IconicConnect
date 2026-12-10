@@ -54,376 +54,432 @@
     {
       "idx": 7,
       "version": "7",
+      "when": 1779200000100,
+      "tag": "0006_curved_zeigeist",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
       "when": 1779201000000,
       "tag": "0007_tutorial_categories",
       "breakpoints": true
     },
     {
-      "idx": 8,
+      "idx": 9,
+      "version": "7",
+      "when": 1779201000100,
+      "tag": "0007_optimal_earthquake",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
       "version": "7",
       "when": 1779202000000,
       "tag": "0008_offers",
       "breakpoints": true
     },
     {
-      "idx": 9,
+      "idx": 11,
       "version": "7",
       "when": 1779203000000,
       "tag": "0009_offer_claims",
       "breakpoints": true
     },
     {
-      "idx": 10,
+      "idx": 12,
       "version": "7",
       "when": 1779345834820,
       "tag": "0010_tense_mesmero",
       "breakpoints": true
     },
     {
-      "idx": 11,
+      "idx": 13,
       "version": "7",
       "when": 1779346000000,
       "tag": "0010_support_tickets",
       "breakpoints": true
     },
     {
-      "idx": 12,
+      "idx": 14,
       "version": "7",
       "when": 1779347000000,
       "tag": "0011_support_callback_requests",
       "breakpoints": true
     },
     {
-      "idx": 13,
+      "idx": 15,
       "version": "7",
       "when": 1779348000000,
       "tag": "0012_preference_forms",
       "breakpoints": true
     },
     {
-      "idx": 14,
+      "idx": 16,
       "version": "7",
       "when": 1779349000000,
       "tag": "0013_client_price_list",
       "breakpoints": true
     },
     {
-      "idx": 15,
+      "idx": 17,
       "version": "7",
       "when": 1779350000000,
       "tag": "0014_case_reason_fields",
       "breakpoints": true
     },
     {
-      "idx": 16,
+      "idx": 18,
       "version": "7",
       "when": 1779351000000,
       "tag": "0015_case_file_notes",
       "breakpoints": true
     },
     {
-      "idx": 17,
+      "idx": 19,
       "version": "7",
       "when": 1779779347455,
       "tag": "0017_wild_fat_cobra",
       "breakpoints": true
     },
     {
-      "idx": 18,
+      "idx": 20,
       "version": "7",
       "when": 1779789864702,
       "tag": "0018_giant_penance",
       "breakpoints": true
     },
     {
-      "idx": 19,
+      "idx": 21,
       "version": "7",
       "when": 1779859748219,
       "tag": "0019_broad_meltdown",
       "breakpoints": true
     },
     {
-      "idx": 20,
+      "idx": 22,
       "version": "7",
       "when": 1779862062632,
       "tag": "0020_cloudy_grey_gargoyle",
       "breakpoints": true
     },
     {
-      "idx": 21,
+      "idx": 23,
       "version": "7",
       "when": 1779863000000,
       "tag": "0021_chat_read_states",
       "breakpoints": true
     },
     {
-      "idx": 22,
+      "idx": 24,
       "version": "7",
       "when": 1779864000000,
       "tag": "0022_case_approval_checklist",
       "breakpoints": true
     },
     {
-      "idx": 23,
+      "idx": 25,
       "version": "7",
       "when": 1780048672247,
       "tag": "0023_add_sub_category_to_client_price_list",
       "breakpoints": true
     },
     {
-      "idx": 24,
+      "idx": 26,
       "version": "7",
       "when": 1780290323360,
       "tag": "0024_nostalgic_gunslinger",
       "breakpoints": true
     },
     {
-      "idx": 25,
+      "idx": 27,
       "version": "7",
       "when": 1780290323361,
       "tag": "0025_add_cancelled_status",
       "breakpoints": true
     },
     {
-      "idx": 26,
+      "idx": 28,
       "version": "7",
       "when": 1780290323362,
       "tag": "0026_add_change_requested_status",
       "breakpoints": true
     },
     {
-      "idx": 27,
+      "idx": 29,
       "version": "7",
       "when": 1780290323363,
       "tag": "0027_client_reject_and_feedback",
       "breakpoints": true
     },
     {
-      "idx": 28,
+      "idx": 30,
       "version": "7",
       "when": 1780383384632,
       "tag": "0028_shocking_lilith",
       "breakpoints": true
     },
     {
-      "idx": 29,
+      "idx": 31,
       "version": "7",
       "when": 1780390000000,
       "tag": "0029_add_created_by_to_tables",
       "breakpoints": true
     },
     {
-      "idx": 30,
+      "idx": 32,
       "version": "7",
       "when": 1780400000000,
       "tag": "0030_notification_prefs_extended",
       "breakpoints": true
     },
     {
-      "idx": 31,
+      "idx": 33,
       "version": "7",
       "when": 1780410000000,
       "tag": "0031_price_list_catalog",
       "breakpoints": true
     },
     {
-      "idx": 32,
+      "idx": 34,
       "version": "7",
       "when": 1780420000000,
       "tag": "0032_ensure_price_list_catalog",
       "breakpoints": true
     },
     {
-      "idx": 33,
+      "idx": 35,
+      "version": "7",
+      "when": 1780420000100,
+      "tag": "0033_invoices",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1780420000200,
+      "tag": "0034_invoice_payment_tracking",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1780420000300,
+      "tag": "0035_model_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
       "version": "7",
       "when": 1749430000000,
       "tag": "0036_case_timestamps",
       "breakpoints": true
     },
     {
-      "idx": 34,
+      "idx": 39,
       "version": "7",
       "when": 1749431000000,
       "tag": "0037_cases_number_seq",
       "breakpoints": true
     },
     {
-      "idx": 35,
+      "idx": 40,
       "version": "7",
       "when": 1749432000000,
       "tag": "0038_invoice_case_ids",
       "breakpoints": true
     },
     {
-      "idx": 36,
+      "idx": 41,
       "version": "7",
       "when": 1749433000000,
       "tag": "0039_offer_start_date",
       "breakpoints": true
     },
     {
-      "idx": 37,
+      "idx": 42,
       "version": "7",
       "when": 1780440000000,
       "tag": "0040_enable_rls_and_policies",
       "breakpoints": true
     },
     {
-      "idx": 38,
+      "idx": 43,
+      "version": "7",
+      "when": 1780440000100,
+      "tag": "0041_sidebar_seen_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1780440000200,
+      "tag": "0042_case_auto_approve",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1780440000300,
+      "tag": "0043_case_tat",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
       "version": "7",
       "when": 1780450000000,
       "tag": "0044_case_file_size_bigint",
       "breakpoints": true
     },
     {
-      "idx": 39,
+      "idx": 47,
       "version": "7",
       "when": 1784106547157,
       "tag": "0039_add_cases_indexes",
       "breakpoints": true
     },
     {
-      "idx": 40,
+      "idx": 48,
       "version": "7",
       "when": 1784106600000,
       "tag": "0045_add_other_indexes",
       "breakpoints": true
     },
     {
-      "idx": 41,
+      "idx": 49,
       "version": "7",
       "when": 1785149369977,
       "tag": "0046_milling_schema",
       "breakpoints": true
     },
     {
-      "idx": 42,
+      "idx": 50,
       "version": "7",
       "when": 1785700000000,
       "tag": "0047_service_catalog_flows",
       "breakpoints": true
     },
     {
-      "idx": 43,
+      "idx": 51,
       "version": "7",
       "when": 1785800000000,
       "tag": "0048_model_only_lab",
       "breakpoints": true
     },
     {
-      "idx": 44,
+      "idx": 52,
       "version": "7",
       "when": 1786400000000,
       "tag": "0049_milling_center_onboarding",
       "breakpoints": true
     },
     {
-      "idx": 45,
+      "idx": 53,
       "version": "7",
       "when": 1786500000000,
       "tag": "0050_fix_appliances_typo",
       "breakpoints": true
     },
     {
-      "idx": 46,
+      "idx": 54,
       "version": "7",
       "when": 1787299207946,
       "tag": "0051_case_preview_files",
       "breakpoints": true
     },
     {
-      "idx": 47,
+      "idx": 55,
       "version": "7",
       "when": 1789000000000,
       "tag": "0052_case_file_name_search_index",
       "breakpoints": true
     },
     {
-      "idx": 48,
+      "idx": 56,
       "version": "7",
       "when": 1789000100000,
       "tag": "0053_case_reference_files",
       "breakpoints": true
     },
     {
-      "idx": 49,
+      "idx": 57,
       "version": "7",
       "when": 1789000200000,
       "tag": "0054_design_partner_flow",
       "breakpoints": true
     },
     {
-      "idx": 50,
+      "idx": 58,
       "version": "7",
       "when": 1789000300000,
       "tag": "0055_case_hold_files",
       "breakpoints": true
     },
     {
-      "idx": 51,
+      "idx": 59,
       "version": "7",
       "when": 1789000400000,
       "tag": "0056_lock_down_postgrest_access",
       "breakpoints": true
     },
     {
-      "idx": 52,
+      "idx": 60,
       "version": "7",
       "when": 1789000500000,
       "tag": "0057_case_bulk_downloads",
       "breakpoints": true
     },
     {
-      "idx": 53,
+      "idx": 61,
       "version": "7",
       "when": 1793040000000,
       "tag": "0058_auth_credentials",
       "breakpoints": true
     },
     {
-      "idx": 54,
+      "idx": 62,
       "version": "7",
       "when": 1793040100000,
       "tag": "0059_auth_recovery_tokens",
       "breakpoints": true
     },
     {
-      "idx": 55,
+      "idx": 63,
       "version": "7",
       "when": 1793040200000,
       "tag": "0060_file_url_indexes",
       "breakpoints": true
     },
     {
-      "idx": 56,
+      "idx": 64,
       "version": "7",
       "when": 1793040300000,
       "tag": "0061_auth_audit_log",
       "breakpoints": true
     },
     {
-      "idx": 57,
+      "idx": 65,
       "version": "7",
       "when": 1793040400000,
       "tag": "0062_cases_list_indexes",
       "breakpoints": true
     },
     {
-      "idx": 58,
+      "idx": 66,
       "version": "7",
       "when": 1793040500000,
       "tag": "0063_chat_edit_delete",
       "breakpoints": true
     },
     {
-      "idx": 59,
+      "idx": 67,
       "version": "7",
       "when": 1793040600000,
       "tag": "0064_annotations",
       "breakpoints": true
     },
     {
-      "idx": 60,
+      "idx": 68,
       "version": "7",
       "when": 1793040700000,
       "tag": "0065_support_system",

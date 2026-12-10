@@ -44,4 +44,10 @@ ALTER TABLE "cases" ADD COLUMN IF NOT EXISTS "internal_files_downloaded_at" time
 -- Same lock-down as 0056: this table is only ever touched by the server (Drizzle), never via PostgREST.
 ALTER TABLE "case_bulk_downloads" ENABLE ROW LEVEL SECURITY;
 --> statement-breakpoint
-REVOKE ALL ON "case_bulk_downloads" FROM anon, authenticated;
+-- Supabase only (its API roles / auth.uid()); self-hosted Postgres has neither, so this is skipped there.
+DO $do$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON "case_bulk_downloads" FROM anon, authenticated;
+  END IF;
+END $do$;

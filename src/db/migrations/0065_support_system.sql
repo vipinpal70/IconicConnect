@@ -249,8 +249,8 @@ INSERT INTO sup_tickets (
 SELECT
   t.id,
   t.ticket_number,
-  CASE WHEN p.user_type = 'milling_portal' THEN NULL ELSE t.client_id END,
-  CASE WHEN p.user_type = 'milling_portal' THEN p.milling_center_id END,
+  CASE WHEN p.user_type::text = 'milling_portal' THEN NULL ELSE t.client_id END,
+  CASE WHEN p.user_type::text = 'milling_portal' THEN p.milling_center_id END,
   COALESCE(t.created_by, t.client_id),
   left(btrim(t.subject), 200),
   (CASE t.category::text
@@ -280,7 +280,7 @@ SELECT
 FROM support_tickets t
 JOIN profiles p ON p.id = t.client_id
 WHERE length(btrim(t.subject)) > 0
-  AND (p.user_type <> 'milling_portal' OR p.milling_center_id IS NOT NULL)
+  AND (p.user_type::text <> 'milling_portal' OR p.milling_center_id IS NOT NULL)
   AND NOT EXISTS (SELECT 1 FROM sup_tickets s WHERE s.id = t.id);
 --> statement-breakpoint
 INSERT INTO sup_messages (ticket_id, kind, author_id, body, created_at)

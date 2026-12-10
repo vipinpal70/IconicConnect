@@ -18,4 +18,11 @@ CREATE UNIQUE INDEX "auth_credentials_email_unique"
   ON "auth_credentials" (lower("email"))
   WHERE "email" IS NOT NULL;
 ALTER TABLE "auth_credentials" ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE "auth_credentials" FROM anon, authenticated;
+--> statement-breakpoint
+-- Supabase only (its API roles / auth.uid()); self-hosted Postgres has neither, so this is skipped there.
+DO $do$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON TABLE "auth_credentials" FROM anon, authenticated;
+  END IF;
+END $do$;

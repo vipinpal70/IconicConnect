@@ -14,8 +14,10 @@ CREATE INDEX "sidebar_seen_user_idx" ON "sidebar_seen_at" ("user_id");
 --> statement-breakpoint
 ALTER TABLE "sidebar_seen_at" ENABLE ROW LEVEL SECURITY;
 --> statement-breakpoint
-CREATE POLICY "sidebar_seen_at_self_manage"
-  ON "sidebar_seen_at"
-  FOR ALL
-  USING (auth.uid() = user_id)
-  WITH CHECK (auth.uid() = user_id);
+-- Supabase only (its API roles / auth.uid()); self-hosted Postgres has neither, so this is skipped there.
+DO $do$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'auth' AND p.proname = 'uid') THEN
+    EXECUTE $p$CREATE POLICY "sidebar_seen_at_self_manage" ON "sidebar_seen_at" FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id)$p$;
+  END IF;
+END $do$;

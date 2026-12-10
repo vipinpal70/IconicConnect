@@ -28,19 +28,39 @@ BEGIN
     WHERE schemaname = 'public' AND tablename NOT LIKE 'pricing\_%'
   LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', r.tablename);
-    EXECUTE format('REVOKE ALL ON public.%I FROM anon, authenticated', r.tablename);
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+      EXECUTE format('REVOKE ALL ON public.%I FROM anon, authenticated', r.tablename);
+    END IF;
   END LOOP;
 END $$;
 --> statement-breakpoint
 
 -- Sequences: nothing for API roles to do with them.
-REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+-- Supabase only (its API roles / auth.uid()); self-hosted Postgres has neither, so this is skipped there.
+DO $do$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+  END IF;
+END $do$;
 --> statement-breakpoint
 
 -- Future tables must not be auto-granted to the API roles.
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+-- Supabase only (its API roles / auth.uid()); self-hosted Postgres has neither, so this is skipped there.
+DO $do$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres') THEN
+    ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+  END IF;
+END $do$;
 --> statement-breakpoint
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+-- Supabase only (its API roles / auth.uid()); self-hosted Postgres has neither, so this is skipped there.
+DO $do$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres') THEN
+    ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+  END IF;
+END $do$;
 --> statement-breakpoint
 
 -- The one thing user-JWT clients legitimately do: read their OWN profile row (sign-in redirect,
@@ -48,8 +68,11 @@ ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUEN
 -- Remove legacy plaintext sub-user passwords that were stored in profiles.password.
 UPDATE public.profiles SET password = NULL WHERE password IS NOT NULL;
 --> statement-breakpoint
-GRANT SELECT ON public.profiles TO authenticated;
---> statement-breakpoint
-CREATE POLICY "profiles_select_own" ON public.profiles
-  FOR SELECT TO authenticated
-  USING (id = auth.uid());
+-- Supabase only (its API roles / auth.uid()); self-hosted Postgres has neither, so this is skipped there.
+DO $do$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') AND EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'auth' AND p.proname = 'uid') THEN
+    GRANT SELECT ON public.profiles TO authenticated;
+    EXECUTE $p$CREATE POLICY "profiles_select_own" ON public.profiles FOR SELECT TO authenticated USING (id = auth.uid())$p$;
+  END IF;
+END $do$;

@@ -4,7 +4,7 @@
 
 -- unit_type enum (no-op if already created by 0031)
 DO $$ BEGIN
-  CREATE TYPE "public"."unit_type" AS ENUM('per_tooth', 'per_arch');
+  CREATE TYPE "public"."unit_type" AS ENUM('per_tooth', 'per_arch', 'per_case'); -- per_case: see 0035 (a value added by ALTER TYPE cannot be used in the same transaction)
 EXCEPTION
   WHEN duplicate_object THEN null;
 END $$;--> statement-breakpoint
