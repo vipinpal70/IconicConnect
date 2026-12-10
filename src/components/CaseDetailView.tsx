@@ -1017,20 +1017,6 @@ export function CaseDetailView({
 					</p>
 				</div>
 				<div className="ml-auto flex items-center gap-2">
-					{holdImages.length > 0 && (
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							className="h-7 text-xs gap-1.5"
-							onClick={() => {
-								setHoldImagesPreviewIndex(0);
-								setIsHoldImagesPreviewOpen(true);
-							}}
-						>
-							⏸ Hold Images ({holdImages.length})
-						</Button>
-					)}
 					{caseRecord.autoApproved && (
 						<span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 border border-amber-300">
 							⏱ Auto-Approved
@@ -1100,6 +1086,18 @@ export function CaseDetailView({
 							<p className="whitespace-pre-wrap font-normal mt-0.5 text-red-800">
 								{caseRecord.holdReason}
 							</p>
+							{holdImages.length > 0 && (
+								<button
+									type="button"
+									onClick={() => {
+										setHoldImagesPreviewIndex(0);
+										setIsHoldImagesPreviewOpen(true);
+									}}
+									className="mt-1.5 self-start motion-safe:animate-pulse rounded-md border-2 border-red-500 bg-white px-3.5 py-1 text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors"
+								>
+									Preview Images{holdImages.length > 1 ? ` (${holdImages.length})` : ""}
+								</button>
+							)}
 						</div>
 					)}
 
@@ -1243,18 +1241,16 @@ export function CaseDetailView({
 										<DetailRow
 											label="Reference Images"
 											value={
-												<Button
+												<button
 													type="button"
-													variant="outline"
-													size="sm"
-													className="h-7 text-xs"
+													className="motion-safe:animate-pulse rounded-md border-2 border-red-500 bg-white px-3.5 py-1 text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors"
 													onClick={() => {
 														setReferenceImagesIndex(0);
 														setIsReferenceImagesOpen(true);
 													}}
 												>
 													Preview
-												</Button>
+												</button>
 											}
 										/>
 									)}
@@ -2194,7 +2190,7 @@ export function CaseDetailView({
 			<Dialog open={isHoldImagesPreviewOpen} onOpenChange={setIsHoldImagesPreviewOpen}>
 				<DialogContent className="max-w-3xl w-[95vw] p-0 bg-black border-0 overflow-hidden">
 					<DialogHeader className="sr-only">
-						<DialogTitle>Hold Images</DialogTitle>
+						<DialogTitle>Preview Images</DialogTitle>
 					</DialogHeader>
 					{holdImages.length > 0 && (
 						<div className="relative flex items-center justify-center min-h-[60vh]">

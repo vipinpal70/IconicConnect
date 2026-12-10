@@ -17,6 +17,7 @@
     "db:clean:dry": "node scripts/clean-test-data.mjs --dry-run",
     "storage:move-from-supabase": "tsx scripts/move-supabase-storage-to-r2.ts",
     "db:seed-milling-only-catalog": "node scripts/seed-milling-only-catalog.mjs",
+    "diagnose:r2": "node scripts/diagnose-r2.mjs",
     "diagnose:latency": "node scripts/diagnose-latency.mjs",
     "db:seed-3d-model-catalog": "node scripts/seed-3d-model-catalog.mjs",
     "db:seed-implant-bars": "node scripts/seed-implant-bars-catalog.mjs",

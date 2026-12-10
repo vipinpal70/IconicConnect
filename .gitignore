@@ -54,3 +54,6 @@ referencecode/
 
 # local case XML extraction scripts
 /scripts/case-xml-extract/
+
+# keep the documented template tracked (placeholders only)
+!.env.example
