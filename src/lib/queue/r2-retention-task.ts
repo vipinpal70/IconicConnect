@@ -6,6 +6,7 @@ import { chatMessages } from '../../db/schema/chat';
 import { millingCenters } from '../../db/schema/milling';
 import { preferenceForms } from '../../db/schema/preference-form';
 import { supAttachments } from '../../db/schema/support';
+import { annotationDocuments, annotationVersions } from '../../db/schema/annotation';
 import { R2_BUCKET } from '../r2';
 import { listAllR2Objects, deleteKeys, keyFromProxyUrl } from '../r2-objects';
 import { isCaseFileKey } from '../security/storage-rules';
@@ -13,9 +14,10 @@ import { proxyUrlsIn } from './r2-cleanup-task';
 
 /**
  * R2 age-based retention: deletes files stored for at least RETENTION_MONTHS (default 3), but ONLY these:
- *   - case files: any object a case record points at (case_files, case_preview_files, case_reference_files,
- *     case_hold_files, cases.output_file / preview_file / teeth_library_file_url, and case chat attachments
- *     in chat_messages.file_url);
+ *   - case files: everything related to a case. Any object a case record points at: scans and other case
+ *     files (case_files), preview files, reference images, hold images, cases.output_file / preview_file /
+ *     teeth_library_file_url, case chat documents (chat_messages.file_url), and any file link inside the
+ *     case's JSON (cases.sub_type_data, cases.timeline) or its 3D annotations;
  *   - support chat files: objects in sup_attachments.r2_key (under `support/`).
  * Everything else is kept, whatever its age: milling centre contracts, preference-form images, database
  * backups (also hard-blocked in r2-objects.ts), staged bulk uploads, and any object no record explains
@@ -48,16 +50,20 @@ export interface RetentionKeys {
 
 /** Reads which keys are case or support files, and which other records must keep. */
 export async function loadRetentionKeys(): Promise<RetentionKeys> {
-  const [scanRows, previewRows, referenceRows, holdRows, caseRows, chatRows, supportRows, contractRows, formRows] = await Promise.all([
+  const [scanRows, previewRows, referenceRows, holdRows, caseRows, chatRows, supportRows, contractRows, formRows, annotationRows, versionRows] = await Promise.all([
     db.select({ url: caseFiles.fileUrl }).from(caseFiles),
     db.select({ url: casePreviewFiles.fileUrl }).from(casePreviewFiles),
     db.select({ url: caseReferenceFiles.fileUrl }).from(caseReferenceFiles),
     db.select({ url: caseHoldFiles.fileUrl }).from(caseHoldFiles),
-    db.select({ output: cases.outputFile, preview: cases.previewFile, teeth: cases.teethLibraryFileUrl }).from(cases),
+    db
+      .select({ output: cases.outputFile, preview: cases.previewFile, teeth: cases.teethLibraryFileUrl, subTypeData: cases.subTypeData, timeline: cases.timeline })
+      .from(cases),
     db.select({ url: chatMessages.fileUrl }).from(chatMessages).where(isNotNull(chatMessages.fileUrl)),
     db.select({ key: supAttachments.r2Key }).from(supAttachments),
     db.select({ key: millingCenters.contractDocKey }).from(millingCenters).where(isNotNull(millingCenters.contractDocKey)),
     db.select({ payload: preferenceForms.payload }).from(preferenceForms),
+    db.select({ data: annotationDocuments.documentData }).from(annotationDocuments),
+    db.select({ data: annotationVersions.documentData }).from(annotationVersions),
   ]);
 
   const eligible = new Set<string>();
@@ -70,7 +76,10 @@ export async function loadRetentionKeys(): Promise<RetentionKeys> {
     caseUrl(r.output);
     caseUrl(r.preview);
     caseUrl(r.teeth);
+    proxyUrlsIn(r.subTypeData).forEach(caseUrl);
+    proxyUrlsIn(r.timeline).forEach(caseUrl);
   });
+  for (const rows of [annotationRows, versionRows]) rows.forEach((r) => proxyUrlsIn(r.data).forEach(caseUrl));
   supportRows.forEach((r) => {
     if (r.key.startsWith('support/')) eligible.add(r.key);
   });

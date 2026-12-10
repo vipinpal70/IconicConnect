@@ -5,6 +5,7 @@ import { chatMessages } from '../../db/schema/chat';
 import { millingCenters } from '../../db/schema/milling';
 import { preferenceForms } from '../../db/schema/preference-form';
 import { supAttachments } from '../../db/schema/support';
+import { annotationDocuments, annotationVersions } from '../../db/schema/annotation';
 import { isNotNull } from 'drizzle-orm';
 import { R2_BUCKET } from '../r2';
 import { listAllR2Objects, deleteKeys, keyFromProxyUrl } from '../r2-objects';
@@ -82,7 +83,7 @@ export async function runR2Cleanup(
   );
 
   // 1. Collect every R2 key referenced anywhere in the database.
-  const [attachmentRows, previewFileRows, referenceImageRows, holdFileRows, caseRows, chatRows, millingCenterRows, preferenceFormRows, supportFileRows] = await Promise.all([
+  const [attachmentRows, previewFileRows, referenceImageRows, holdFileRows, caseRows, chatRows, millingCenterRows, preferenceFormRows, supportFileRows, annotationRows, annotationVersionRows] = await Promise.all([
     db.select({ fileUrl: caseFiles.fileUrl }).from(caseFiles),
     db.select({ fileUrl: casePreviewFiles.fileUrl }).from(casePreviewFiles),
     db.select({ fileUrl: caseReferenceFiles.fileUrl }).from(caseReferenceFiles),
@@ -92,6 +93,8 @@ export async function runR2Cleanup(
         outputFile: cases.outputFile,
         previewFile: cases.previewFile,
         teethLibraryFileUrl: cases.teethLibraryFileUrl,
+        subTypeData: cases.subTypeData,
+        timeline: cases.timeline,
       })
       .from(cases),
     db
@@ -104,6 +107,8 @@ export async function runR2Cleanup(
       .where(isNotNull(millingCenters.contractDocKey)),
     db.select({ payload: preferenceForms.payload }).from(preferenceForms),
     db.select({ r2Key: supAttachments.r2Key }).from(supAttachments),
+    db.select({ data: annotationDocuments.documentData }).from(annotationDocuments),
+    db.select({ data: annotationVersions.documentData }).from(annotationVersions),
   ]);
 
   const referencedKeys = new Set<string>();
@@ -125,7 +130,11 @@ export async function runR2Cleanup(
     protect(r.outputFile);
     protect(r.previewFile);
     protect(r.teethLibraryFileUrl);
+    // File links inside the case's JSON (none are written today; kept in step with r2-retention-task.ts)
+    proxyUrlsIn(r.subTypeData).forEach(protect);
+    proxyUrlsIn(r.timeline).forEach(protect);
   });
+  [...annotationRows, ...annotationVersionRows].forEach((r) => proxyUrlsIn(r.data).forEach(protect));
   chatRows.forEach((r) => protect(r.fileUrl));
   millingCenterRows.forEach((r) => protectRawKey(r.contractDocKey));
   supportFileRows.forEach((r) => protectRawKey(r.r2Key));

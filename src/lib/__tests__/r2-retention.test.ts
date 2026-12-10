@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-// loadRetentionKeys runs 9 selects in a fixed order; each call answers with the next prepared row set
+// loadRetentionKeys runs 11 selects in a fixed order; each call answers with the next prepared row set
 const { answers } = vi.hoisted(() => ({ answers: [] as unknown[][] }))
 vi.mock('@/src/db', () => ({ db: {} }))
 vi.mock('../../db', () => {
@@ -25,17 +25,25 @@ const fresh = new Date('2026-12-01T00:00:00Z')
 const cutoff = new Date('2026-09-01T00:00:00Z')
 
 describe('R2 retention: only case and support files', () => {
-  it('collects case files of every kind and support attachments, and what else must be kept', async () => {
+  it('collects every file related to a case (records, case JSON, annotations) and support attachments, and what else must be kept', async () => {
     answers.splice(0, answers.length,
       [{ url: url('Lab/uploads/1/scan.stl') }], // case_files
       [{ url: url('Lab/case-previews/c/1/p.html') }], // case_preview_files
       [{ url: url('Lab/uploads/2/ref.png') }], // case_reference_files
       [{ url: url('Lab/hold-images/c/h.png') }], // case_hold_files
-      [{ output: url('Lab/case-outputs/c/1/out.zip'), preview: null, teeth: url('Lab/uploads/3/teeth.stl') }], // cases
+      [{
+        output: url('Lab/case-outputs/c/1/out.zip'),
+        preview: null,
+        teeth: url('Lab/uploads/3/teeth.stl'),
+        subTypeData: { extra: [url('Lab/uploads/6/sub.png')] },
+        timeline: [{ event: 'x', file: url('Lab/uploads/7/timeline.pdf') }],
+      }], // cases
       [{ url: url('Lab/uploads/4/chat.pdf') }], // chat_messages
       [{ key: 'support/acc/t/u/video.mp4' }, { key: 'not-support/odd.bin' }], // sup_attachments
       [{ key: 'milling-center-docs/c1/contract.pdf' }], // milling contracts
       [{ payload: { images: [url('Lab/uploads/5/form.png'), url('Lab/uploads/1/scan.stl')] } }], // preference forms
+      [{ data: { shapes: [{ image: url('Lab/uploads/8/annot.png') }] } }], // annotation_documents
+      [{ data: { note: url('Lab/uploads/9/annot-v1.png') } }], // annotation_versions
     )
     const keys = await loadRetentionKeys()
     expect([...keys.eligible].sort()).toEqual([
@@ -46,6 +54,10 @@ describe('R2 retention: only case and support files', () => {
       'Lab/uploads/2/ref.png',
       'Lab/uploads/3/teeth.stl',
       'Lab/uploads/4/chat.pdf',
+      'Lab/uploads/6/sub.png',
+      'Lab/uploads/7/timeline.pdf',
+      'Lab/uploads/8/annot.png',
+      'Lab/uploads/9/annot-v1.png',
       'support/acc/t/u/video.mp4',
     ])
     expect(keys.keep.has('milling-center-docs/c1/contract.pdf')).toBe(true)
