@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
-import IORedis from 'ioredis'
+import type IORedis from 'ioredis'
+import { redis as sharedRedis } from '@/src/lib/redis'
 import { publishSessionCheck } from '@/src/lib/live/publish'
 
 export const SESSION_COOKIE = 'iconic_sid'
@@ -27,25 +28,12 @@ function assertTransactionSucceeded(
   }
 }
 
-let redis: IORedis | undefined
-
+// Sessions use the shared request-path client (src/lib/redis.ts), as live does. Its offline queue holds
+// commands during the first connect, so the first sign-in after a restart no longer fails, and its
+// commandTimeout still bounds every call when Redis is down.
 function getRedis(): IORedis {
-  if (!redis) {
-    const url = process.env.REDIS_URL
-    if (!url) throw new Error('REDIS_URL is required for authentication sessions')
-
-    redis = new IORedis(url, {
-      tls: url.startsWith('rediss://') ? {} : undefined,
-      maxRetriesPerRequest: 1,
-      enableOfflineQueue: false,
-      connectTimeout: 1_000,
-      lazyConnect: true,
-    })
-    redis.on('error', (error) => {
-      console.error('[auth session Redis]', error.message)
-    })
-  }
-  return redis
+  if (!process.env.REDIS_URL) throw new Error('REDIS_URL is required for authentication sessions')
+  return sharedRedis
 }
 
 export async function createSession(userId: string): Promise<string> {
