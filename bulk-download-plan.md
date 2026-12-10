@@ -32,7 +32,7 @@ Every file table has `fileName`, `fileUrl`, `fileType`, `fileSize (bigint)`, `up
 - DB stores a **proxy URL**, not the key: `/api/cases/files?labName=…&fileName=…`. `keyFromProxyUrl()` in `src/lib/r2-objects.ts` reverses it to the key (returns `null` for Supabase/legacy URLs).
 - `GET /api/cases/files` is the auth gate: internal roles (admin_portal, qc, designer, account_manager) can read anything; client/subuser only when `labName` matches their (parent's) lab. It streams the R2 body (`transformToWebStream`) — never buffers.
 - Uploads are browser-direct multipart to R2 via presigned part URLs (`/api/cases/upload`, `init → sign → complete`, 5 GB cap).
-- Housekeeping that affects us: `r2-cleanup-task` (orphan sweep) and `r2-retention-task` (**deletes every object ≥ 3 months old** while leaving DB rows) → old cases will have dead links, so the zip builder must tolerate missing objects.
+- Housekeeping that affects us: `r2-cleanup-task` (orphan sweep) and `r2-retention-task` (**deletes case and support chat files ≥ 3 months old** while leaving DB rows; contracts, preference-form images and backups are kept) → old cases will have dead links, so the zip builder must tolerate missing objects.
 - Known quirk: because the key ignores case id, two cases from the same lab with the same file name share one object. Not in scope to fix, but the zip must de-duplicate names _within_ a case folder.
 
 ### 1.3 Bulk upload (designer / QC / admin design output)

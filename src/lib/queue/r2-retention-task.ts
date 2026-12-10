@@ -1,25 +1,30 @@
 import 'dotenv/config';
+import { isNotNull } from 'drizzle-orm';
+import { db } from '../../db';
+import { caseFiles, casePreviewFiles, caseReferenceFiles, caseHoldFiles, cases } from '../../db/schema/case';
+import { chatMessages } from '../../db/schema/chat';
+import { millingCenters } from '../../db/schema/milling';
+import { preferenceForms } from '../../db/schema/preference-form';
+import { supAttachments } from '../../db/schema/support';
 import { R2_BUCKET } from '../r2';
-import { listAllR2Objects, deleteKeys } from '../r2-objects';
+import { listAllR2Objects, deleteKeys, keyFromProxyUrl } from '../r2-objects';
+import { isCaseFileKey } from '../security/storage-rules';
+import { proxyUrlsIn } from './r2-cleanup-task';
 
 /**
- * R2 age-based retention.
+ * R2 age-based retention: deletes files stored for at least RETENTION_MONTHS (default 3), but ONLY these:
+ *   - case files: any object a case record points at (case_files, case_preview_files, case_reference_files,
+ *     case_hold_files, cases.output_file / preview_file / teeth_library_file_url, and case chat attachments
+ *     in chat_messages.file_url);
+ *   - support chat files: objects in sup_attachments.r2_key (under `support/`).
+ * Everything else is kept, whatever its age: milling centre contracts, preference-form images, database
+ * backups (also hard-blocked in r2-objects.ts), staged bulk uploads, and any object no record explains
+ * (those are the orphan sweep's job, r2-cleanup-task.ts). A key that is ALSO used by a preference form or a
+ * milling contract is kept too.
  *
- * Deletes EVERY object in the bucket that has been stored for at least
- * RETENTION_MONTHS (default 3) — R2 storage only, no database reads or writes.
- * It doesn't distinguish by file type (case files, reference images, hold
- * images, preview files, output files, chat attachments, milling contracts,
- * etc. all go through the same objectKey() scheme in R2_BUCKET), so every
- * type is covered by construction, uniformly, with no per-table logic needed
- * or wanted here — deliberately kept simple and storage-only rather than
- * reaching into the DB to clean up references, which is a separate concern.
- *
- * This is an unconditional retention policy — old files are removed even if a
- * case (or chat message, or milling centre) still links to them, which will
- * break those downloads once the object is gone; the DB row/column is left
- * exactly as-is. Runs quarterly via r2-retention-scheduler.ts.
- *
- * Age is measured from each object's R2 LastModified timestamp.
+ * The records stay as they are: a case or conversation then shows its file as expired (support derives this
+ * from the same R2_RETENTION_MONTHS). If the database cannot be read, nothing is deleted.
+ * Runs quarterly via r2-retention-scheduler.ts. Age is each object's R2 LastModified.
  *
  * Run directly:   npx tsx src/lib/queue/r2-retention-task.ts
  *   --dry-run     list what would be deleted without deleting
@@ -34,38 +39,106 @@ function retentionCutoff(now = new Date()): Date {
   return cutoff;
 }
 
+export interface RetentionKeys {
+  /** Keys of case files and support chat files: the only ones this job may delete. */
+  eligible: Set<string>;
+  /** Keys something else also relies on: never deleted here. */
+  keep: Set<string>;
+}
+
+/** Reads which keys are case or support files, and which other records must keep. */
+export async function loadRetentionKeys(): Promise<RetentionKeys> {
+  const [scanRows, previewRows, referenceRows, holdRows, caseRows, chatRows, supportRows, contractRows, formRows] = await Promise.all([
+    db.select({ url: caseFiles.fileUrl }).from(caseFiles),
+    db.select({ url: casePreviewFiles.fileUrl }).from(casePreviewFiles),
+    db.select({ url: caseReferenceFiles.fileUrl }).from(caseReferenceFiles),
+    db.select({ url: caseHoldFiles.fileUrl }).from(caseHoldFiles),
+    db.select({ output: cases.outputFile, preview: cases.previewFile, teeth: cases.teethLibraryFileUrl }).from(cases),
+    db.select({ url: chatMessages.fileUrl }).from(chatMessages).where(isNotNull(chatMessages.fileUrl)),
+    db.select({ key: supAttachments.r2Key }).from(supAttachments),
+    db.select({ key: millingCenters.contractDocKey }).from(millingCenters).where(isNotNull(millingCenters.contractDocKey)),
+    db.select({ payload: preferenceForms.payload }).from(preferenceForms),
+  ]);
+
+  const eligible = new Set<string>();
+  const caseUrl = (url: string | null | undefined) => {
+    const key = keyFromProxyUrl(url);
+    if (key && isCaseFileKey(key)) eligible.add(key);
+  };
+  for (const rows of [scanRows, previewRows, referenceRows, holdRows, chatRows]) rows.forEach((r) => caseUrl(r.url));
+  caseRows.forEach((r) => {
+    caseUrl(r.output);
+    caseUrl(r.preview);
+    caseUrl(r.teeth);
+  });
+  supportRows.forEach((r) => {
+    if (r.key.startsWith('support/')) eligible.add(r.key);
+  });
+
+  const keep = new Set<string>();
+  contractRows.forEach((r) => {
+    if (r.key) keep.add(r.key);
+  });
+  formRows.forEach((r) =>
+    proxyUrlsIn(r.payload).forEach((url) => {
+      const key = keyFromProxyUrl(url);
+      if (key) keep.add(key);
+    }),
+  );
+  return { eligible, keep };
+}
+
+/** Which objects to delete: old enough, a case or support file, and nothing else relies on them. */
+export function selectExpired(
+  objects: Array<{ key: string; lastModified?: Date }>,
+  keys: RetentionKeys,
+  cutoff: Date,
+): { toDelete: string[]; recent: number; noDate: number; notCaseOrSupport: number; sharedKept: number } {
+  const toDelete: string[] = [];
+  let recent = 0;
+  let noDate = 0;
+  let notCaseOrSupport = 0;
+  let sharedKept = 0;
+  for (const obj of objects) {
+    if (!keys.eligible.has(obj.key)) {
+      notCaseOrSupport++;
+      continue;
+    }
+    if (keys.keep.has(obj.key)) {
+      sharedKept++;
+      continue;
+    }
+    // Without a timestamp we can't prove the object is old enough: keep it
+    if (!obj.lastModified) {
+      noDate++;
+      continue;
+    }
+    if (obj.lastModified.getTime() <= cutoff.getTime()) toDelete.push(obj.key);
+    else recent++;
+  }
+  return { toDelete, recent, noDate, notCaseOrSupport, sharedKept };
+}
+
 export async function runR2Retention(options: { dryRun?: boolean } = {}): Promise<void> {
   const dryRun = options.dryRun ?? false;
   const cutoff = retentionCutoff();
 
   console.log(
-    `[R2 Retention] Deleting objects stored on/before ${cutoff.toISOString()} ` +
+    `[R2 Retention] Deleting case and support files stored on/before ${cutoff.toISOString()} ` +
       `(>= ${RETENTION_MONTHS} months old) from bucket "${R2_BUCKET}"${dryRun ? ' (DRY RUN)' : ''}.`
   );
+
+  // Read the database first: if it fails, the run stops here and nothing is deleted
+  const keys = await loadRetentionKeys();
+  console.log(`[R2 Retention] ${keys.eligible.size} case/support file(s) known to the database.`);
 
   const objects = await listAllR2Objects();
   console.log(`[R2 Retention] ${objects.length} objects found in the bucket.`);
 
-  const toDelete: string[] = [];
-  let skippedRecent = 0;
-  let skippedNoDate = 0;
-
-  for (const obj of objects) {
-    if (!obj.lastModified) {
-      // Without a timestamp we can't prove the object is old enough — keep it.
-      skippedNoDate++;
-      continue;
-    }
-    if (obj.lastModified.getTime() <= cutoff.getTime()) {
-      toDelete.push(obj.key);
-    } else {
-      skippedRecent++;
-    }
-  }
-
+  const { toDelete, recent, noDate, notCaseOrSupport, sharedKept } = selectExpired(objects, keys, cutoff);
   console.log(
-    `[R2 Retention] ${toDelete.length} object(s) meet the age threshold ` +
-      `(kept: ${skippedRecent} newer than cutoff${skippedNoDate ? `, ${skippedNoDate} with no timestamp` : ''}).`
+    `[R2 Retention] ${toDelete.length} object(s) to delete. Kept: ${notCaseOrSupport} not case/support files, ` +
+      `${recent} newer than cutoff${noDate ? `, ${noDate} with no timestamp` : ''}${sharedKept ? `, ${sharedKept} also used elsewhere` : ''}.`
   );
 
   if (toDelete.length === 0) {
