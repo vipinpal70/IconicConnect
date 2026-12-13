@@ -211,3 +211,44 @@ export function initialSubTypeData(category: string): Record<string, string> {
   if (category === 'Implant Bars') return { caseType1: 'Implant Bars', caseType2: 'None' }
   return {}
 }
+
+export function isModelCategory(category: string | null | undefined): boolean {
+  return (category ?? '').trim().toLowerCase() === '3d model'
+}
+
+/**
+ * Labelled rows for a 3D Model case. Its Articulator / Drain Holes / Die
+ * answers are all plain "Yes"/"No", so they mean nothing without their label.
+ */
+export function getModelDetailRows(
+  subTypeData: Record<string, unknown> | null | undefined
+): { label: string; value: string }[] {
+  const data = subTypeData ?? {}
+  const rows = CASE_HIERARCHY['3D Model'].fields.map((field) => {
+    const value = data[field.name]
+    // Die is a checkbox in the form, so never touching it means "No".
+    const fallback = field.name === 'die' ? 'No' : field.optional ? 'Not specified' : '—'
+    return {
+      label: field.name === 'die' ? 'Die (per tooth)' : field.label,
+      value: typeof value === 'string' && value ? value : fallback,
+    }
+  })
+
+  // Teeth saved without Die are leftovers the form had hidden, not an order.
+  if (data.die === 'Yes') {
+    const teeth = Array.isArray(data.teeth) ? data.teeth : []
+    const system = data.toothSystem === 'FDI' ? 'FDI' : 'Universal'
+    rows.push({ label: 'Die Teeth', value: teeth.length ? `#${teeth.join(', #')} (${system})` : '—' })
+  }
+  return rows
+}
+
+/** One-line summary of a 3D Model case, e.g. "Quad Model - Hollow (+Articulator, Die)". */
+export function formatModelSummary(subTypeData: Record<string, unknown> | null | undefined): string {
+  const data = subTypeData ?? {}
+  const base = [data.caseType1, data.caseType2].filter((v) => typeof v === 'string' && v).join(' - ') || '—'
+  const addOns = CASE_HIERARCHY['3D Model'].fields
+    .filter((f) => f.options.includes('Yes') && data[f.name] === 'Yes')
+    .map((f) => f.label)
+  return addOns.length ? `${base} (+${addOns.join(', ')})` : base
+}

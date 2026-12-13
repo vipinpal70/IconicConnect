@@ -64,6 +64,7 @@ import {
 	Ban,
 } from "lucide-react";
 import { downloadCSV, extractCaseTeethInfo } from "@/src/lib/export-csv";
+import { formatModelSummary, getModelDetailRows, isModelCategory } from "@/src/lib/case-hierarchy";
 
 type CaseRecord = {
 	id: string;
@@ -258,6 +259,12 @@ function renderSubTypeSummary(subTypeData: Record<string, unknown> | null) {
 		.map(([, value]) => value as string);
 
 	return values.length ? values.join(" - ") : "—";
+}
+
+function caseTypeSummary(c: { category: string | null; subTypeData: Record<string, unknown> | null }) {
+	return isModelCategory(c.category)
+		? formatModelSummary(c.subTypeData)
+		: renderSubTypeSummary(c.subTypeData);
 }
 
 // Helper function to remove the extension from file name
@@ -930,7 +937,7 @@ export default function AdminCasesPage() {
 										c.caseNumber || "—",
 										clientName,
 										c.category || "—",
-										renderSubTypeSummary(c.subTypeData),
+										caseTypeSummary(c),
 										teeth.selection,
 										teeth.unitCount,
 										teeth.numberingSystem,
@@ -1214,9 +1221,7 @@ export default function AdminCasesPage() {
 											const client = clientsMap.get(caseItem.clientId);
 											const clientDisplayName =
 												client?.labName || client?.fullName || client?.email || "—";
-											const restoration = renderSubTypeSummary(
-												caseItem.subTypeData,
-											);
+											const restoration = caseTypeSummary(caseItem);
 											const teeth =
 												(caseItem.subTypeData?.teeth as number[]) || [];
 											const toothSystem =
@@ -2004,7 +2009,7 @@ export default function AdminCasesPage() {
 							<DialogHeader>
 								<DialogTitle className="flex items-center gap-2 text-sm font-bold">
 									{openCase.caseNumber || openCase.id} ·{" "}
-									{renderSubTypeSummary(openCase.subTypeData)}
+									{caseTypeSummary(openCase)}
 									<div className="scale-90 origin-left">
 										<StatusBadge status={openCase.status} role="internal" />
 									</div>
@@ -2114,11 +2119,17 @@ export default function AdminCasesPage() {
 											"—"
 										}
 									/>
-									<Row
-										k="Model required"
-										v={openCase.subTypeData?.modelRequired ? "Yes" : "No"}
-									/>
-									{openCase.category === "Implant" ? (
+									{!isModelCategory(openCase.category) && (
+										<Row
+											k="Model required"
+											v={openCase.subTypeData?.modelRequired ? "Yes" : "No"}
+										/>
+									)}
+									{isModelCategory(openCase.category) ? (
+										getModelDetailRows(openCase.subTypeData).map((row) => (
+											<Row key={row.label} k={row.label} v={row.value} />
+										))
+									) : openCase.category === "Implant" ? (
 										<>
 											<Row
 												k="Implant Teeth"

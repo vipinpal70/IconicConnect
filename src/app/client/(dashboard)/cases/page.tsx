@@ -28,7 +28,7 @@ import { RadioGroup, RadioGroupItem } from "@/src/components/ui/radio-group";
 import { toast } from "sonner";
 import { uploadFileInChunks } from "@/src/lib/upload-utils";
 import { HOLD_REASONS, canClientCancelCase } from "@/src/lib/case-utils";
-import { CASE_HIERARCHY, isImplantFamily, initialSubTypeData, buildEnabledKeySet, isCategoryAvailable, isFieldOptionEnabled } from "@/src/lib/case-hierarchy";
+import { CASE_HIERARCHY, isImplantFamily, initialSubTypeData, buildEnabledKeySet, isCategoryAvailable, isFieldOptionEnabled, formatModelSummary, isModelCategory } from "@/src/lib/case-hierarchy";
 import type { PriceListEntryFull } from "@/src/lib/price-list-shared";
 
 const HOLDABLE_STATUSES = ["scan_received", "scan_not_verified", "scan_verified"];
@@ -1012,7 +1012,9 @@ export default function CasesPage() {
               onClick={() => {
                 const headers = ["Case Name", "Case #", "Category", "Type / Restoration", "Teeth / Arch Selection", "Unit Count", "Numbering System", "Status", "Due Date", "Created At"]
                 const rows = filtered.map((c) => {
-                  const restoration = c.subTypeData
+                  const restoration = isModelCategory(c.category)
+                    ? formatModelSummary(c.subTypeData)
+                    : c.subTypeData
                     ? Object.entries(c.subTypeData)
                       .filter(([k, v]) => k !== "teeth" && k !== "crownBridgeTeeth" && k !== "toothSystem" && k !== "notes" && k !== "modelRequired" && typeof v === "string" && v && v.toLowerCase() !== "none")
                       .map(([, v]) => v as string)
@@ -2071,7 +2073,9 @@ export default function CasesPage() {
                     (bulk.selectMode && hideDownloaded ? filtered.filter((c) => !c.clientOutputDownloadedAt) : filtered).map((c) => {
                       const toothNumbers = c.subTypeData?.teeth || [];
                       const toothSystem = c.subTypeData?.toothSystem || "USA";
-                      const restoration = c.subTypeData
+                      const restoration = isModelCategory(c.category)
+                        ? formatModelSummary(c.subTypeData)
+                        : c.subTypeData
                         ? Object.entries(c.subTypeData)
                           .filter(([k, v]) => k !== 'teeth' && k !== 'crownBridgeTeeth' && k !== 'toothSystem' && k !== 'notes' && k !== 'modelRequired' && typeof v === 'string' && v && v.toLowerCase() !== 'none')
                           .map(([, v]) => v)

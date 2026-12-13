@@ -12,6 +12,7 @@ import { Input } from "@/src/components/ui/input";
 import { StatusBadge } from "@/src/components/StatusBadge";
 import { Plus, Search, FileArchive, Download, Upload, X, FileBox, UserPlus, ClipboardCheck, ShieldCheck, RefreshCw, MessageSquare, PauseCircle, Undo2, Ban } from "lucide-react";
 import { downloadCSV, extractCaseTeethInfo } from "@/src/lib/export-csv";
+import { formatModelSummary, isModelCategory } from "@/src/lib/case-hierarchy";
 import { useRouter } from "next/navigation";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/src/components/ui/dialog";
 import { Label } from "@/src/components/ui/label";
@@ -1289,7 +1290,9 @@ export default function CasesPage() {
               onClick={() => {
                 const headers = ["Case Name", "Case #", "Category", "Type / Restoration", "Teeth / Arch Selection", "Unit Count", "Numbering System", "Status", "Designer", "Due Date", "Created At"]
                 const rows = filtered.map((c) => {
-                  const restoration = c.subTypeData
+                  const restoration = isModelCategory(c.category)
+                    ? formatModelSummary(c.subTypeData)
+                    : c.subTypeData
                     ? Object.entries(c.subTypeData)
                       .filter(([k, v]) => k !== "teeth" && k !== "crownBridgeTeeth" && k !== "toothSystem" && k !== "notes" && k !== "modelRequired" && typeof v === "string" && v && v.toLowerCase() !== "none")
                       .map(([, v]) => v as string)
@@ -1439,7 +1442,9 @@ export default function CasesPage() {
                     (dl.selectMode && hideDownloaded ? filtered.filter((c) => !c.internalFilesDownloadedAt) : filtered).map((c) => {
                       const toothNumbers = c.subTypeData?.teeth || [];
                       const toothSys = c.subTypeData?.toothSystem || "USA";
-                      const restoration = c.subTypeData
+                      const restoration = isModelCategory(c.category)
+                        ? formatModelSummary(c.subTypeData)
+                        : c.subTypeData
                         ? Object.entries(c.subTypeData)
                           .filter(([k, v]) => k !== "teeth" && k !== "crownBridgeTeeth" && k !== "toothSystem" && k !== "notes" && k !== "modelRequired" && typeof v === "string" && v && v.toLowerCase() !== "none")
                           .map(([, v]) => v).join(" - ")
