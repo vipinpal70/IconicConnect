@@ -2348,7 +2348,7 @@ export default function AdminCasesPage() {
 									{!isModelCategory(openCase.category) && (
 										<Row
 											k="Model required"
-											v={openCase.subTypeData?.modelRequired ? "Yes" : "No"}
+											v={openCase.subTypeData?.modelRequired === "yes" ? "Yes" : "No"}
 										/>
 									)}
 									{isModelCategory(openCase.category) ? (
