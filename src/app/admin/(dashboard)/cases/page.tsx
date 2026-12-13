@@ -67,7 +67,7 @@ import {
 	Ban,
 } from "lucide-react";
 import { downloadCSV, extractCaseTeethInfo } from "@/src/lib/export-csv";
-import { formatModelSummary, getModelDetailRows, isModelCategory } from "@/src/lib/case-hierarchy";
+import { formatModelSummary, getModelDetailRows, getOrderedTeeth, hasImplantTeeth, isModelCategory } from "@/src/lib/case-hierarchy";
 
 type CaseRecord = {
 	id: string;
@@ -1355,8 +1355,10 @@ export default function AdminCasesPage() {
 											const clientDisplayName =
 												client?.labName || client?.fullName || client?.email || "—";
 											const restoration = caseTypeSummary(caseItem);
-											const teeth =
-												(caseItem.subTypeData?.teeth as number[]) || [];
+											const teeth = getOrderedTeeth(
+												caseItem.category,
+												caseItem.subTypeData,
+											);
 											const toothSystem =
 												(caseItem.subTypeData?.toothSystem as string) || "USA";
 											const designerName =
@@ -1414,7 +1416,7 @@ export default function AdminCasesPage() {
 														<p className="font-semibold text-[11px] text-black">
 															{restoration || "—"}
 														</p>
-														{caseItem.category === "Implant" ? (
+														{hasImplantTeeth(caseItem.category) ? (
 															<div className="text-[10px] text-muted-foreground mt-0.5">
 																<span>
 																	Imp:{" "}
@@ -2353,7 +2355,7 @@ export default function AdminCasesPage() {
 										getModelDetailRows(openCase.subTypeData).map((row) => (
 											<Row key={row.label} k={row.label} v={row.value} />
 										))
-									) : openCase.category === "Implant" ? (
+									) : hasImplantTeeth(openCase.category) ? (
 										<>
 											<Row
 												k="Implant Teeth"

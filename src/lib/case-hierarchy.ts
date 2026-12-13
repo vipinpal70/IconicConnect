@@ -205,6 +205,12 @@ export function isImplantFamily(category: string | null | undefined): boolean {
   return category === 'Implants' || category === 'Implant Bars'
 }
 
+/** Whether a saved case keeps implant teeth and Crown & Bridge teeth apart.
+ * Display only: also matches "Implant", the category name on older cases. */
+export function hasImplantTeeth(category: string | null | undefined): boolean {
+  return isImplantFamily(category) || category === 'Implant'
+}
+
 /** subTypeData a form starts from when a category is picked. */
 export function initialSubTypeData(category: string): Record<string, string> {
   if (category === 'Implants') return { caseType2: 'None' }
@@ -227,6 +233,18 @@ export function hasModelAddOn(category: string | null | undefined, subTypeData: 
 }
 
 /**
+ * The teeth actually ordered on a case. A 3D Model only uses teeth for its
+ * Die; teeth saved without Die are leftovers the form had hidden.
+ */
+export function getOrderedTeeth(
+  category: string | null | undefined,
+  subTypeData: Record<string, unknown> | null | undefined
+): number[] {
+  if (isModelCategory(category) && subTypeData?.die !== 'Yes') return []
+  return Array.isArray(subTypeData?.teeth) ? (subTypeData.teeth as number[]) : []
+}
+
+/**
  * Labelled rows for a 3D Model case. Its Articulator / Drain Holes / Die
  * answers are all plain "Yes"/"No", so they mean nothing without their label.
  */
@@ -244,9 +262,8 @@ export function getModelDetailRows(
     }
   })
 
-  // Teeth saved without Die are leftovers the form had hidden, not an order.
   if (data.die === 'Yes') {
-    const teeth = Array.isArray(data.teeth) ? data.teeth : []
+    const teeth = getOrderedTeeth('3D Model', data)
     const system = data.toothSystem === 'FDI' ? 'FDI' : 'Universal'
     rows.push({ label: 'Die Teeth', value: teeth.length ? `#${teeth.join(', #')} (${system})` : '—' })
   }

@@ -1,6 +1,6 @@
 # Fix: Case Details for "3D Model" cases
 
-Status: **approved. Steps 1 and 2 and section 6.1 are implemented. Browser check and the check for affected invoices are pending (local database was not running). Section 6.2 is not started.**
+Status: **approved. Steps 1 and 2 and sections 6.1 and 6.2 are implemented. Browser check and the check for affected invoices are pending (local database was not running).**
 Branch: `no-supabase-rewrite`
 
 ## 1. Problem

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatModelSummary, getModelDetailRows, isModelCategory } from '../case-hierarchy'
+import { formatModelSummary, getModelDetailRows, getOrderedTeeth, hasImplantTeeth, isModelCategory } from '../case-hierarchy'
 
 const rows = (d: Record<string, unknown> | null) =>
   Object.fromEntries(getModelDetailRows(d).map((r) => [r.label, r.value]))
@@ -49,5 +49,24 @@ describe('3D Model case details', () => {
     expect(isModelCategory('3D Model')).toBe(true)
     expect(isModelCategory('Implants')).toBe(false)
     expect(isModelCategory(null)).toBe(false)
+  })
+})
+
+describe('teeth shown on saved cases', () => {
+  it('splits implant and Crown & Bridge teeth for current and older implant categories', () => {
+    expect(['Implants', 'Implant Bars', 'Implant'].every(hasImplantTeeth)).toBe(true)
+    expect(['Crown & Bridge', '3D Model', null, undefined].some(hasImplantTeeth)).toBe(false)
+  })
+
+  it('hides leftover teeth on a 3D Model case unless Die was ordered', () => {
+    expect(getOrderedTeeth('3D Model', { teeth: [3, 4], die: 'No' })).toEqual([])
+    expect(getOrderedTeeth('3D Model', { teeth: [3, 4] })).toEqual([])
+    expect(getOrderedTeeth('3D Model', { teeth: [3, 4], die: 'Yes' })).toEqual([3, 4])
+  })
+
+  it('leaves the teeth of every other category alone', () => {
+    expect(getOrderedTeeth('Crown & Bridge', { teeth: [8] })).toEqual([8])
+    expect(getOrderedTeeth('Implants', { teeth: [8] })).toEqual([8])
+    expect(getOrderedTeeth('Implants', null)).toEqual([])
   })
 })
