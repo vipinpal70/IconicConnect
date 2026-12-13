@@ -33,6 +33,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import type { InvoiceWithClient } from "@/src/lib/invoice"
+import { hasModelAddOn } from "@/src/lib/case-hierarchy"
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -272,7 +273,7 @@ export default function BillingPage() {
       let subType = "—"
       let selection = "—"
       let units = 0
-      const modelRequired = d.modelRequired === "yes" ? "Yes" : "No"
+      const modelRequired = hasModelAddOn(c.category, d) ? "Yes" : "No"
 
       if (cat.includes("crown") || cat.includes("bridge")) {
         subType = String(d.sub_category || d.subCategory || d.caseType || "Crown")
@@ -508,7 +509,7 @@ export default function BillingPage() {
                             const d = (c.subTypeData ?? {}) as Record<string, unknown>
                             const cat = (c.category ?? "").toLowerCase()
                             const isArchBased = cat.includes("appliance") || cat.includes("denture") || cat.includes("cosmetic")
-                            const modelRequired = d.modelRequired === "yes"
+                            const modelRequired = hasModelAddOn(c.category, d)
 
                             let units = 0
                             if (cat.includes("crown") || cat.includes("bridge")) {

@@ -8,6 +8,7 @@ import { profiles } from '@/src/db/schema/profile'
 import { serviceCatalog, clientPriceList } from '@/src/db/schema/price-list'
 import { and, eq, inArray } from 'drizzle-orm'
 import { createClient } from '@/src/lib/auth/server'
+import { hasModelAddOn } from '@/src/lib/case-hierarchy'
 
 // ── CSV helpers ────────────────────────────────────────────────────────────────
 
@@ -60,7 +61,7 @@ function extractCaseRow(
 ): CaseRow {
   const d = (c.subTypeData as Record<string, unknown>) ?? {}
   const cat = (c.category ?? '').toLowerCase().trim()
-  const modelRequired = d.modelRequired === 'yes'
+  const modelRequired = hasModelAddOn(c.category, d)
   let modelPrice = modelRequired ? getPrice('Model', '3D Model') : 0
 
   const archStr = String(d.arch || d.caseType2 || 'Upper').toLowerCase()

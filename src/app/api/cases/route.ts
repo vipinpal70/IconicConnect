@@ -21,7 +21,7 @@ import { getCasesChatMetadata } from '@/src/lib/chat';
 import { lightStaffBadge, MAX_CASE_IDS } from '@/src/lib/live/publish';
 import { invalidateCasesCache, getCachedData, setCachedData } from '@/src/lib/redis-cache';
 import { getPriceListForClient, type PriceListEntryFull } from '@/src/lib/price-list';
-import { getRequiredServiceSelections } from '@/src/lib/case-hierarchy';
+import { getRequiredServiceSelections, isModelCategory } from '@/src/lib/case-hierarchy';
 import { labCanUseFileUrl } from '@/src/lib/storage-access';
 import { storageFolder } from '@/src/lib/security/storage-rules';
 import { resolveDuplicates, normalizeCaseFileName, type ActiveCaseKey } from '@/src/lib/case-duplicate';
@@ -365,13 +365,17 @@ export async function POST(req: NextRequest) {
       const seqNum = Number(seqRow?.n ?? 1)
       const caseNumber = formatCaseNumber(getCasePrefix(caseData.category ?? ''), seqNum)
 
+      const subTypeData = { ...(caseData.subTypeData ?? {}) } as Record<string, any>;
+      // The forms keep a "Model Required?" answer after switching to 3D Model, where the question is hidden.
+      if (isModelCategory(caseData.category)) delete subTypeData.modelRequired;
+
       const newCase = {
         clientId,
         subuserId,
         caseNumber,
         dueDate: caseData.dueDate ? new Date(caseData.dueDate) : null,
         category: caseData.category,
-        subTypeData: (caseData.subTypeData ?? {}) as Record<string, any>,
+        subTypeData,
         preferredTeethLibrary: caseData.preferredTeethLibrary || 'default',
         createdById: profile.id,
       };

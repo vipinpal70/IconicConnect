@@ -4,6 +4,7 @@ import { invoices } from '@/src/db/schema/invoice'
 import { serviceCatalog, clientPriceList } from '@/src/db/schema/price-list'
 import { profiles } from '@/src/db/schema/profile'
 import { mapCaseToPricingInput } from '@/src/lib/pricing'
+import { hasModelAddOn } from '@/src/lib/case-hierarchy'
 import { eq, and, inArray, like, desc } from 'drizzle-orm'
 import type { InvoiceLineItem, AdjustmentType } from '@/src/db/schema/invoice'
 
@@ -242,7 +243,7 @@ export async function buildInvoiceItems(
   // "3D Model" category line items — base case-type (per_case, one per case),
   // Die (per_tooth, only if Die = Yes), Articulator and Drain Holes (flat
   // per_case, only if set). Never mixed with the legacy "Model Required?"
-  // add-on below — a '3D Model'-category case never sets modelRequired.
+  // add-on below — hasModelAddOn() skips '3D Model'-category cases.
   for (const { subCategory, count } of modelCaseTypeCounts.values()) {
     const unitPrice = await getUnitPrice(clientId, '3D Model', subCategory)
     const totalPrice = parseFloat((count * unitPrice).toFixed(2))
@@ -306,8 +307,7 @@ export async function buildInvoiceItems(
   // Model billing — count cases where modelRequired = "yes" (per_case charge).
   let modelCount = 0
   for (const c of selectedCases) {
-    const data = (c.subTypeData as Record<string, any>) || {}
-    if (data.modelRequired === 'yes') modelCount += 1
+    if (hasModelAddOn(c.category, c.subTypeData)) modelCount += 1
   }
 
   if (modelCount > 0) {
