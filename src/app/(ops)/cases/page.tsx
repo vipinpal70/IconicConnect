@@ -12,7 +12,7 @@ import { Input } from "@/src/components/ui/input";
 import { StatusBadge } from "@/src/components/StatusBadge";
 import { Plus, Search, FileArchive, Download, Upload, X, FileBox, UserPlus, ClipboardCheck, ShieldCheck, RefreshCw, MessageSquare, PauseCircle, Undo2, Ban } from "lucide-react";
 import { downloadCSV, extractCaseTeethInfo } from "@/src/lib/export-csv";
-import { formatModelSummary, isModelCategory } from "@/src/lib/case-hierarchy";
+import { formatModelSummary, getOrderedTeeth, hasImplantTeeth, isModelCategory } from "@/src/lib/case-hierarchy";
 import { useRouter } from "next/navigation";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/src/components/ui/dialog";
 import { Label } from "@/src/components/ui/label";
@@ -1440,7 +1440,7 @@ export default function CasesPage() {
                     ))
                   ) : (
                     (dl.selectMode && hideDownloaded ? filtered.filter((c) => !c.internalFilesDownloadedAt) : filtered).map((c) => {
-                      const toothNumbers = c.subTypeData?.teeth || [];
+                      const toothNumbers = getOrderedTeeth(c.category, c.subTypeData);
                       const toothSys = c.subTypeData?.toothSystem || "USA";
                       const restoration = isModelCategory(c.category)
                         ? formatModelSummary(c.subTypeData)
@@ -1562,7 +1562,7 @@ export default function CasesPage() {
                           <td className="px-3.5 py-1.5 text-[11px] text-muted-foreground whitespace-nowrap">{c.category || "—"}</td>
                           <td className="px-3.5 py-1.5 text-[11px] text-foreground font-semibold">{restoration || "—"}</td>
                           <td className="px-3.5 py-1.5 text-[11px] text-muted-foreground">
-                            {c.category === "Implant" ? (
+                            {hasImplantTeeth(c.category) ? (
                               <div className="flex flex-col">
                                 <span>Imp: {toothNumbers.length ? `#${toothNumbers.join(", #")}` : "—"}</span>
                                 {(() => {

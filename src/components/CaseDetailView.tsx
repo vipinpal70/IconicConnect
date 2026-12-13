@@ -53,6 +53,7 @@ import { fetchProfileWithCache } from "@/src/lib/profile-cache";
 import {
 	formatModelSummary,
 	getModelDetailRows,
+	hasImplantTeeth,
 	isModelCategory,
 } from "@/src/lib/case-hierarchy";
 import { Upload, Trash2, ChevronLeft, ChevronRight, Box } from "lucide-react";
@@ -1181,7 +1182,7 @@ export function CaseDetailView({
 									{!isModelCase && (
 										<DetailRow label="Model Required" value={modelRequired} />
 									)}
-									{isModelCase ? null : caseRecord.category === "Implant" ? (
+									{isModelCase ? null : hasImplantTeeth(caseRecord.category) ? (
 										<>
 											<DetailRow
 												label="Implant Teeth"

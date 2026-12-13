@@ -28,7 +28,7 @@ import { RadioGroup, RadioGroupItem } from "@/src/components/ui/radio-group";
 import { toast } from "sonner";
 import { uploadFileInChunks } from "@/src/lib/upload-utils";
 import { HOLD_REASONS, canClientCancelCase } from "@/src/lib/case-utils";
-import { CASE_HIERARCHY, isImplantFamily, initialSubTypeData, buildEnabledKeySet, isCategoryAvailable, isFieldOptionEnabled, formatModelSummary, isModelCategory } from "@/src/lib/case-hierarchy";
+import { CASE_HIERARCHY, isImplantFamily, initialSubTypeData, buildEnabledKeySet, isCategoryAvailable, isFieldOptionEnabled, formatModelSummary, getOrderedTeeth, hasImplantTeeth, isModelCategory } from "@/src/lib/case-hierarchy";
 import type { PriceListEntryFull } from "@/src/lib/price-list-shared";
 
 const HOLDABLE_STATUSES = ["scan_received", "scan_not_verified", "scan_verified"];
@@ -2071,7 +2071,7 @@ export default function CasesPage() {
                     ))
                   ) : (
                     (bulk.selectMode && hideDownloaded ? filtered.filter((c) => !c.clientOutputDownloadedAt) : filtered).map((c) => {
-                      const toothNumbers = c.subTypeData?.teeth || [];
+                      const toothNumbers = getOrderedTeeth(c.category, c.subTypeData);
                       const toothSystem = c.subTypeData?.toothSystem || "USA";
                       const restoration = isModelCategory(c.category)
                         ? formatModelSummary(c.subTypeData)
@@ -2150,8 +2150,7 @@ export default function CasesPage() {
                           <td className="px-3.5 py-2 text-[11px] text-muted-foreground whitespace-nowrap">{c.category}</td>
                           <td className="px-3.5 py-2 text-[11px] text-foreground font-semibold">{restoration || "—"}</td>
                           <td className="px-3.5 py-2 text-[10px] text-muted-foreground">
-                            {/* "Implant" (singular) is the legacy category string from before the case-hierarchy naming cleanup — still shown for historical cases. */}
-                            {(c.category === "Implant" || c.category === "Implants") ? (
+                            {hasImplantTeeth(c.category) ? (
                               <div className="flex flex-col">
                                 <span>Imp: {toothNumbers.length ? `#${toothNumbers.join(", #")}` : "—"}</span>
                                 {(() => {
