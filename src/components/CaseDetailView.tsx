@@ -52,6 +52,11 @@ import {
 	canClientCancelCase,
 } from "@/src/lib/case-utils";
 import { fetchProfileWithCache } from "@/src/lib/profile-cache";
+import {
+	formatModelSummary,
+	getModelDetailRows,
+	isModelCategory,
+} from "@/src/lib/case-hierarchy";
 import { Upload, Trash2, ChevronLeft, ChevronRight, Box } from "lucide-react";
 import dynamic from "next/dynamic";
 import { createPortal } from "react-dom";
@@ -991,6 +996,7 @@ export function CaseDetailView({
 		typeof subTypeData.modelRequired === "string"
 			? subTypeData.modelRequired
 			: "—";
+	const isModelCase = isModelCategory(caseRecord.category);
 	const threeShape =
 		subTypeData.threeShape && typeof subTypeData.threeShape === "object"
 			? (subTypeData.threeShape as Record<string, unknown>)
@@ -1013,7 +1019,9 @@ export function CaseDetailView({
 					</h1>
 					<p className="text-xs text-muted-foreground mt-1">
 						{caseRecord.category || "—"} ·{" "}
-						{renderSubTypeSummary(caseRecord.subTypeData)}
+						{isModelCase
+							? formatModelSummary(caseRecord.subTypeData)
+							: renderSubTypeSummary(caseRecord.subTypeData)}
 					</p>
 				</div>
 				<div className="ml-auto flex items-center gap-2">
@@ -1157,10 +1165,16 @@ export function CaseDetailView({
 										label="Category"
 										value={caseRecord.category || "—"}
 									/>
-									<DetailRow
-										label="Case Sub Type"
-										value={renderSubTypeSummary(caseRecord.subTypeData)}
-									/>
+									{isModelCase ? (
+										getModelDetailRows(caseRecord.subTypeData).map((row) => (
+											<DetailRow key={row.label} label={row.label} value={row.value} />
+										))
+									) : (
+										<DetailRow
+											label="Case Sub Type"
+											value={renderSubTypeSummary(caseRecord.subTypeData)}
+										/>
+									)}
 									<DetailRow
 										label="Case Files"
 										value={
@@ -1186,8 +1200,10 @@ export function CaseDetailView({
 											)
 										}
 									/>
-									<DetailRow label="Model Required" value={modelRequired} />
-									{caseRecord.category === "Implant" ? (
+									{!isModelCase && (
+										<DetailRow label="Model Required" value={modelRequired} />
+									)}
+									{isModelCase ? null : caseRecord.category === "Implant" ? (
 										<>
 											<DetailRow
 												label="Implant Teeth"
