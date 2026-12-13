@@ -6,6 +6,7 @@ import { profiles } from '@/src/db/schema/profile'
 import { serviceCatalog, clientPriceList } from '@/src/db/schema/price-list'
 import { eq, inArray } from 'drizzle-orm'
 import { createClient } from '@/src/lib/supabase/server'
+import { hasModelAddOn } from '@/src/lib/case-hierarchy'
 
 // ── CSV helpers ────────────────────────────────────────────────────────────────
 
@@ -63,7 +64,7 @@ function extractCaseRow(
   const cat = (c.category ?? '').toLowerCase().trim()
   const serviceType: 'design_only' | 'design_milling' | 'milling_only' =
     c.serviceType === 'design_milling' || c.serviceType === 'milling_only' ? c.serviceType : 'design_only'
-  const modelRequired = d.modelRequired === 'yes'
+  const modelRequired = hasModelAddOn(c.category, d)
   let modelPrice = modelRequired ? getPrice('Model', '3D Model', serviceType) : 0
 
   const archStr = String(d.arch || d.caseType2 || 'Upper').toLowerCase()

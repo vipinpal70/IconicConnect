@@ -217,6 +217,16 @@ export function isModelCategory(category: string | null | undefined): boolean {
 }
 
 /**
+ * Whether the "Model Required?" add-on applies to a case. A 3D Model case is
+ * already a model, so a "yes" left over from a previously picked category
+ * must not be charged.
+ */
+export function hasModelAddOn(category: string | null | undefined, subTypeData: unknown): boolean {
+  const data = subTypeData as { modelRequired?: unknown } | null | undefined
+  return !isModelCategory(category) && data?.modelRequired === 'yes'
+}
+
+/**
  * Labelled rows for a 3D Model case. Its Articulator / Drain Holes / Die
  * answers are all plain "Yes"/"No", so they mean nothing without their label.
  */
