@@ -4,7 +4,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/ca
 import { StatusBadge } from "@/src/components/StatusBadge";
 import { CheckCircle2, ClipboardCheck, Timer, TrendingUp, Inbox } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { DashboardRangeFilter } from "@/src/components/dashboard/DashboardRangeFilter";
+import { DASHBOARD_RANGE_PHRASES, dashboardRangeQuery, type DashboardRange } from "@/src/lib/dashboard-range";
 import { useLiveRefresh } from "@/src/hooks/useLiveRefresh";
 import { usePollInterval } from "@/src/lib/live/client";
 import {
@@ -23,15 +26,21 @@ export default function ClientDashboard() {
     queryFn: fetchProfileWithCache as any,
   });
 
-  const { data: dashboardData, isLoading } = useQuery({
-    queryKey: ["client-dashboard-data"],
+  // Period filter: opens on Today every visit (dashboard-changes-implement-plan.md).
+  const [range, setRange] = useState<DashboardRange>("today");
+  const periodPhrase = DASHBOARD_RANGE_PHRASES[range];
+
+  const { data: dashboardData, isLoading, isPlaceholderData: updating } = useQuery({
+    queryKey: ["client-dashboard-data", range],
     queryFn: async () => {
-      const res = await fetch("/api/client/dashboard");
+      const res = await fetch(`/api/client/dashboard?${dashboardRangeQuery(range)}`);
       if (!res.ok) throw new Error("Failed to fetch client dashboard data");
       return res.json();
     },
     refetchInterval: poll,
     staleTime: 20_000,
+    // On a period change the old numbers stay (dimmed) until the new ones arrive.
+    placeholderData: keepPreviousData,
   });
 
   useLiveRefresh([["client-dashboard-data"]]);
@@ -41,8 +50,11 @@ export default function ClientDashboard() {
     delivered: 0,
     awaitingAction: 0,
     holdCount: 0,
+    holdOpenAll: 0,
     avgTurnaround: "0.0d",
   };
+  // The Hold card follows the period; its alert pulse counts every case of the lab on hold now.
+  const holdOpenAll: number = counts.holdOpenAll ?? 0;
 
   const volumeTrends = dashboardData?.volumeTrends || [];
   const breakdownData = dashboardData?.breakdownData || [];
@@ -60,7 +72,8 @@ export default function ClientDashboard() {
       icon: Timer,
       color: "text-red-500",
       bg: "bg-red-500/10",
-      isHoldAlert: counts.holdCount > 0
+      isHoldAlert: holdOpenAll > 0,
+      note: holdOpenAll !== counts.holdCount ? `${holdOpenAll} on hold in total` : undefined,
     },
   ];
 
@@ -72,15 +85,18 @@ export default function ClientDashboard() {
             <h1 className="text-lg font-semibold text-foreground">
               Welcome back, {profile?.labName || profile?.fullName || "Iconic Connect"}
             </h1>
-            <p className="text-[11px] text-muted-foreground mt-0.5">Operational performance for your design pipeline</p>
+            <p className="text-[11px] text-muted-foreground mt-0.5">Cases received {periodPhrase}</p>
           </div>
-          <Button onClick={() => router.push("/client/cases")} size="sm" className="h-8 text-xs gradient-primary border-none shadow-glow">
-            Submit New Case
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <DashboardRangeFilter value={range} onChange={setRange} />
+            <Button onClick={() => router.push("/client/cases")} size="sm" className="h-8 text-xs gradient-primary border-none shadow-glow">
+              Submit New Case
+            </Button>
+          </div>
         </div>
 
         {/* KPI Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className={`grid grid-cols-2 lg:grid-cols-5 gap-3 transition-opacity ${updating ? "opacity-60" : ""}`} aria-busy={updating}>
           {dynamicKpis.map((k) => (
             <Card
               key={k.label}
@@ -95,6 +111,7 @@ export default function ClientDashboard() {
                     <p className="text-2xl font-semibold text-foreground mt-0.5">
                       {isLoading ? "..." : k.value}
                     </p>
+                    {k.note && <p className="text-[10px] font-medium text-red-600 mt-0.5">{k.note}</p>}
                   </div>
                   <div className={`p-1.5 rounded-lg ${k.bg} ${k.color} shadow-sm shrink-0`}>
                     <k.icon className="h-3.5 w-3.5" />
@@ -107,10 +124,10 @@ export default function ClientDashboard() {
 
         {/* Analytics Section */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          {/* Monthly volume trends */}
+          {/* Case volume over the period */}
           <Card className="lg:col-span-2 shadow-card border-border/50">
             <CardHeader className="py-2.5 px-4 flex flex-row items-center justify-between">
-              <CardTitle className="text-xs font-semibold uppercase text-muted-foreground">Case Volume Trends (Monthly)</CardTitle>
+              <CardTitle className="text-xs font-semibold uppercase text-muted-foreground">Case Volume</CardTitle>
               <div className="flex items-center gap-1 text-[9px] font-medium text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded-full">
                 <TrendingUp className="h-2.5 w-2.5" /> Live Trend Tracking
               </div>
@@ -119,13 +136,13 @@ export default function ClientDashboard() {
               <div className="h-[220px] w-full pt-2">
                 {isLoading ? (
                   <div className="flex items-center justify-center h-full text-muted-foreground">Loading trend chart...</div>
-                ) : volumeTrends.length === 0 ? (
-                  <div className="flex items-center justify-center h-full text-muted-foreground">No case volume data available</div>
+                ) : volumeTrends.every((v: { cases: number }) => v.cases === 0) ? (
+                  <div className="flex items-center justify-center h-full text-muted-foreground">No cases received {periodPhrase}</div>
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={volumeTrends}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
-                      <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} dy={5} />
+                      <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} dy={5} />
                       <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} />
                       <Tooltip cursor={{ fill: 'hsl(var(--muted)/0.4)' }} contentStyle={{ borderRadius: '8px', border: 'none', fontSize: 10, boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} />
                       <Bar dataKey="cases" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} barSize={24} />
@@ -146,7 +163,7 @@ export default function ClientDashboard() {
                 {isLoading ? (
                   <div className="flex items-center justify-center h-full text-muted-foreground">Loading breakdown...</div>
                 ) : breakdownData.length === 0 ? (
-                  <div className="flex items-center justify-center h-full text-muted-foreground">No data available</div>
+                  <div className="flex items-center justify-center h-full text-muted-foreground">No cases received {periodPhrase}</div>
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
@@ -185,7 +202,7 @@ export default function ClientDashboard() {
               {isLoading ? (
                 <div className="flex items-center justify-center p-8 text-muted-foreground">Loading active queue...</div>
               ) : activeDesignQueue.length === 0 ? (
-                <div className="flex items-center justify-center p-8 text-muted-foreground">No active designs in pipeline</div>
+                <div className="flex items-center justify-center p-8 text-muted-foreground">No active designs updated {periodPhrase}</div>
               ) : (
                 activeDesignQueue.map((c: any) => (
                   <div key={c.id} className="flex items-center justify-between py-2.5 border-b border-border/50 last:border-0 cursor-pointer hover:bg-muted/30 -mx-1 px-2 rounded transition-colors" onClick={() => router.push(`/client/cases/${c.id}`)}>
@@ -211,7 +228,7 @@ export default function ClientDashboard() {
               {isLoading ? (
                 <div className="flex items-center justify-center p-8 text-muted-foreground">Loading timeline...</div>
               ) : activityTimeline.length === 0 ? (
-                <div className="flex items-center justify-center p-8 text-muted-foreground">No activity recorded yet</div>
+                <div className="flex items-center justify-center p-8 text-muted-foreground">No activity {periodPhrase}</div>
               ) : (
                 activityTimeline.map((a: any) => (
                   <div key={a.id} className="flex items-start gap-2.5">

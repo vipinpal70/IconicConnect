@@ -8,6 +8,8 @@ import { createClient } from "@/src/lib/auth/server";
 import { eq, notInArray, desc, and, isNotNull, gte, sql } from "drizzle-orm";
 import { formatActivityLabel } from "@/src/lib/activity-log";
 import { getCachedData, setCachedData } from "@/src/lib/redis-cache";
+import { parseDashboardRange, periodCacheSuffix, volumeSeries } from "@/src/lib/dashboard-range";
+import { localBucketKey } from "@/src/lib/dashboard-range-sql";
 
 export async function GET(req: NextRequest) {
   try {
@@ -42,7 +44,14 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized role for client dashboard" }, { status: 403 });
     }
 
-    const cacheKey = `dashboard:client:${clientId}`;
+    // ?range=&tz= period (default today): counts, volume and breakdown cover cases received in it, average
+    // turnaround covers cases delivered in it, the queue and the timeline cover what changed in it.
+    const period = parseDashboardRange(req.nextUrl.searchParams);
+    if (!period) {
+      return NextResponse.json({ error: "Invalid range" }, { status: 400 });
+    }
+
+    const cacheKey = `dashboard:client:${clientId}:${periodCacheSuffix(period)}`;
     const cachedData = await getCachedData<any>(cacheKey);
     if (cachedData) {
       return NextResponse.json(cachedData);
@@ -58,22 +67,17 @@ export async function GET(req: NextRequest) {
       "internal_qc",
       "client_feedback"
     ];
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    const sixMonthsAgo = new Date();
-    sixMonthsAgo.setMonth(new Date().getMonth() - 5);
-    sixMonthsAgo.setDate(1);
-    sixMonthsAgo.setHours(0, 0, 0, 0);
+    const receivedInPeriod = and(eq(cases.clientId, clientId), gte(cases.createdAt, period.from));
 
-    const [statusRows, categoryRows, monthRows, queueRows, tatResult] = await Promise.all([
+    const [statusRows, categoryRows, volumeRows, queueRows, tatResult, holdAllResult] = await Promise.all([
       db.select({ status: cases.status, n: sql<number>`count(*)::int` })
-        .from(cases).where(eq(cases.clientId, clientId)).groupBy(cases.status),
+        .from(cases).where(receivedInPeriod).groupBy(cases.status),
       db.select({ category: cases.category, n: sql<number>`count(*)::int` })
-        .from(cases).where(eq(cases.clientId, clientId)).groupBy(cases.category),
-      db.select({ m: sql<number>`extract(month from ${cases.createdAt})::int`, n: sql<number>`count(*)::int` })
+        .from(cases).where(receivedInPeriod).groupBy(cases.category),
+      db.select({ key: localBucketKey(cases.createdAt, period), n: sql<number>`count(*)::int` })
         .from(cases)
-        .where(and(eq(cases.clientId, clientId), gte(cases.createdAt, sixMonthsAgo)))
-        .groupBy(sql`extract(month from ${cases.createdAt})`),
+        .where(receivedInPeriod)
+        .groupBy(sql`1`),
       db.select({
           id: cases.id,
           caseNumber: cases.caseNumber,
@@ -84,12 +88,20 @@ export async function GET(req: NextRequest) {
           updatedAt: cases.updatedAt,
         })
         .from(cases)
-        .where(and(eq(cases.clientId, clientId), notInArray(cases.status, ["approved", "delivered"])))
+        .where(and(
+          eq(cases.clientId, clientId),
+          notInArray(cases.status, ["approved", "delivered"]),
+          gte(cases.updatedAt, period.from),
+        ))
         .orderBy(desc(cases.updatedAt))
         .limit(10),
       db.select({ avgTat: sql<number>`AVG(${cases.tat})` })
         .from(cases)
-        .where(and(eq(cases.clientId, clientId), isNotNull(cases.tat), gte(cases.deliveredTime, thirtyDaysAgo))),
+        .where(and(eq(cases.clientId, clientId), isNotNull(cases.tat), gte(cases.deliveredTime, period.from))),
+      // Every case of this lab on hold now, whatever the period: the hold alert must never hide an older hold.
+      db.select({ n: sql<number>`count(*)::int` })
+        .from(cases)
+        .where(and(eq(cases.clientId, clientId), eq(cases.status, "on_hold"))),
     ]);
 
     const statusCount = (statuses: string[]) =>
@@ -102,25 +114,10 @@ export async function GET(req: NextRequest) {
     const avgTatMinutes = tatResult[0]?.avgTat ? Number(tatResult[0].avgTat) : null;
     const avgTurnaround = avgTatMinutes !== null ? `${(avgTatMinutes / 1440).toFixed(1)}d` : "0.0d";
 
-    // 2. Case Volume Trends (Monthly)
-    const now = new Date();
-    const volumeTrendsMap = new Map<string, number>();
-    const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const holdOpenAll = holdAllResult[0]?.n ?? 0;
 
-    for (let i = 0; i < 6; i++) {
-      const d = new Date();
-      d.setMonth(now.getMonth() - 5 + i);
-      volumeTrendsMap.set(monthNames[d.getMonth()], 0);
-    }
-    for (const r of monthRows) {
-      const label = monthNames[r.m - 1];
-      if (volumeTrendsMap.has(label)) volumeTrendsMap.set(label, volumeTrendsMap.get(label)! + r.n);
-    }
-
-    const volumeTrends = Array.from(volumeTrendsMap.entries()).map(([month, count]) => ({
-      month,
-      cases: count,
-    }));
+    // 2. Case volume per hour (today), day (up to 30 days) or week (90 days), in the viewer's time zone
+    const volumeTrends = volumeSeries(period, volumeRows);
 
     // 3. Design Breakdown (Category-wise)
     const categoryCounts: Record<string, number> = {};
@@ -190,7 +187,8 @@ export async function GET(req: NextRequest) {
 
     // 5. Activity Timeline for this Client's Cases
     let activityTimeline: any[] = [];
-    if (totalClientCasesCount > 0) {
+    // Not skipped when no case was received in the period: older cases can still have activity in it.
+    {
       const logs = await db
         .select({
           id: activityLogs.id,
@@ -208,7 +206,7 @@ export async function GET(req: NextRequest) {
         .from(activityLogs)
         .innerJoin(cases, eq(activityLogs.caseId, cases.id))
         .leftJoin(profiles, eq(activityLogs.userId, profiles.id))
-        .where(eq(cases.clientId, clientId))
+        .where(and(eq(cases.clientId, clientId), gte(activityLogs.actionAt, period.from)))
         .orderBy(desc(activityLogs.actionAt))
         .limit(10);
 
@@ -248,11 +246,13 @@ export async function GET(req: NextRequest) {
     }
 
     const dashboardResponse = {
+      range: period.range,
       counts: {
         active: activeCount,
         delivered: deliveredCount,
         awaitingAction: awaitingActionCount,
         holdCount,
+        holdOpenAll,
         avgTurnaround,
       },
       volumeTrends,

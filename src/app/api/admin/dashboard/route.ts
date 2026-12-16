@@ -6,7 +6,8 @@ import { cases } from "@/src/db/schema/case";
 import { profiles } from "@/src/db/schema/profile";
 import { activityLogs } from "@/src/db/schema/activity-log";
 import { createClient } from "@/src/lib/auth/server";
-import { eq, inArray, notInArray, and, count, desc } from "drizzle-orm";
+import { eq, inArray, notInArray, and, count, desc, gte, sql } from "drizzle-orm";
+import { parseDashboardRange, periodCacheSuffix } from "@/src/lib/dashboard-range";
 import { isValidRoleForType } from "@/src/lib/auth/role";
 
 import { formatActivityLabel } from "@/src/lib/activity-log";
@@ -36,45 +37,36 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
-    // Bumped to v2 when the KPI breakdown changed (Received/In Validation
-    // split, Avg TAT removed) so previously-cached responses in the old
-    // shape are never served — see bug-fix-implement-plan.md.
-    const cacheKey = "dashboard:admin:v2";
+    // ?range=&tz= period (default today). KPI counts cover cases received in the period, recent activity
+    // covers cases updated in it, designer workload counts open cases received in it.
+    const period = parseDashboardRange(req.nextUrl.searchParams);
+    if (!period) {
+      return NextResponse.json({ error: "Invalid range" }, { status: 400 });
+    }
+    const createdInPeriod = gte(cases.createdAt, period.from);
+
+    // v3: keyed per period (dashboard-changes-implement-plan.md); v2 entries are never read again.
+    const cacheKey = `dashboard:admin:v3:${periodCacheSuffix(period)}`;
     const cachedData = await getCachedData<any>(cacheKey);
     if (cachedData) {
       return NextResponse.json(cachedData);
     }
 
     // 1. Fetch KPI Counts
-    const [
-      receivedResult,
-      inValidationResult,
-      inProgressResult,
-      internalQcResult,
-      awaitApprovalResult,
-      holdResult,
-      activeClientsResult
-    ] = await Promise.all([
+    // One pass over the period's cases; holdOpenAll counts every case on hold now, whatever the period,
+    // so the pulsing hold alert never hides an older hold.
+    const [[statusRow], [holdAllRow], [activeClientsRow]] = await Promise.all([
       db
-        .select({ value: count() })
+        .select({
+          received: sql<number>`count(*) filter (where ${cases.status} = 'scan_received')::int`,
+          inValidation: sql<number>`count(*) filter (where ${cases.status} in ('scan_verified','scan_not_verified'))::int`,
+          inProgress: sql<number>`count(*) filter (where ${cases.status} in ('allocated_to_designer','in_progress','client_feedback'))::int`,
+          internalQc: sql<number>`count(*) filter (where ${cases.status} = 'internal_qc')::int`,
+          awaitClientApproval: sql<number>`count(*) filter (where ${cases.status} = 'submitted_to_client')::int`,
+          holdCase: sql<number>`count(*) filter (where ${cases.status} = 'on_hold')::int`,
+        })
         .from(cases)
-        .where(eq(cases.status, "scan_received")),
-      db
-        .select({ value: count() })
-        .from(cases)
-        .where(inArray(cases.status, ["scan_verified", "scan_not_verified"])),
-      db
-        .select({ value: count() })
-        .from(cases)
-        .where(inArray(cases.status, ["allocated_to_designer", "in_progress", "client_feedback"])),
-      db
-        .select({ value: count() })
-        .from(cases)
-        .where(eq(cases.status, "internal_qc")),
-      db
-        .select({ value: count() })
-        .from(cases)
-        .where(eq(cases.status, "submitted_to_client")),
+        .where(createdInPeriod),
       db
         .select({ value: count() })
         .from(cases)
@@ -86,13 +78,14 @@ export async function GET(req: NextRequest) {
     ]);
 
     const counts = {
-      received: receivedResult[0]?.value || 0,
-      inValidation: inValidationResult[0]?.value || 0,
-      inProgress: inProgressResult[0]?.value || 0,
-      internalQc: internalQcResult[0]?.value || 0,
-      awaitClientApproval: awaitApprovalResult[0]?.value || 0,
-      holdCase: holdResult[0]?.value || 0,
-      activeClients: activeClientsResult[0]?.value || 0,
+      received: statusRow?.received || 0,
+      inValidation: statusRow?.inValidation || 0,
+      inProgress: statusRow?.inProgress || 0,
+      internalQc: statusRow?.internalQc || 0,
+      awaitClientApproval: statusRow?.awaitClientApproval || 0,
+      holdCase: statusRow?.holdCase || 0,
+      holdOpenAll: holdAllRow?.value || 0,
+      activeClients: activeClientsRow?.value || 0,
     };
 
     // 2. Fetch Recent Cases (with Client and Designer information)
@@ -112,6 +105,7 @@ export async function GET(req: NextRequest) {
       .from(cases)
       .leftJoin(profiles, eq(cases.clientId, profiles.id))
       .leftJoin(users, eq(users.id, profiles.id))
+      .where(gte(cases.updatedAt, period.from))
       .orderBy(desc(cases.updatedAt))
       .limit(10);
 
@@ -172,7 +166,8 @@ export async function GET(req: NextRequest) {
         cases,
         and(
           eq(cases.designerId, profiles.id),
-          notInArray(cases.status, ["approved", "delivered"])
+          notInArray(cases.status, ["approved", "delivered"]),
+          createdInPeriod,
         )
       )
       .where(eq(profiles.role, "designer"))
@@ -201,6 +196,7 @@ export async function GET(req: NextRequest) {
       .limit(6);
 
     const dashboardResponse = {
+      range: period.range,
       counts,
       recentActivities: recentCases,
       designerLoad: designerLoadResult.map((d) => ({

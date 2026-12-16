@@ -5,7 +5,10 @@ import { Button } from "@/src/components/ui/button";
 import { Inbox, ScanLine, Layers, ShieldCheck, ClipboardCheck, PauseCircle, MapPin, Building2, CalendarDays } from "lucide-react";
 import { Badge } from "@/src/components/ui/badge";
 import { useRouter } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { DashboardRangeFilter } from "@/src/components/dashboard/DashboardRangeFilter";
+import { DASHBOARD_RANGE_PHRASES, dashboardRangeQuery, type DashboardRange } from "@/src/lib/dashboard-range";
 import { useLiveRefresh } from "@/src/hooks/useLiveRefresh";
 import { usePollInterval } from "@/src/lib/live/client";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
@@ -16,16 +19,21 @@ const CHART_MARGIN = { left: 5, right: 12, top: 0, bottom: 0 } as const;
 export default function AdminDashboard() {
   const router = useRouter();
   const poll = usePollInterval(60_000);
+  // Period filter: opens on Today every visit (dashboard-changes-implement-plan.md).
+  const [range, setRange] = useState<DashboardRange>("today");
+  const periodPhrase = DASHBOARD_RANGE_PHRASES[range];
 
-  const { data: dashboardData, isLoading } = useQuery({
-    queryKey: ["admin-dashboard-data"],
+  const { data: dashboardData, isLoading, isPlaceholderData: updating } = useQuery({
+    queryKey: ["admin-dashboard-data", range],
     queryFn: async () => {
-      const res = await fetch("/api/admin/dashboard");
+      const res = await fetch(`/api/admin/dashboard?${dashboardRangeQuery(range)}`);
       if (!res.ok) throw new Error("Failed to fetch dashboard data");
       return res.json();
     },
     refetchInterval: poll,
     staleTime: 20_000,
+    // On a period change the old numbers stay (dimmed) until the new ones arrive.
+    placeholderData: keepPreviousData,
   });
 
   // It also shows the newest clients
@@ -38,8 +46,11 @@ export default function AdminDashboard() {
     internalQc: 0,
     awaitClientApproval: 0,
     holdCase: 0,
+    holdOpenAll: 0,
     activeClients: 0,
   };
+  // The Hold card follows the period; its alert pulse counts every case on hold now.
+  const holdOpenAll: number = counts.holdOpenAll ?? 0;
 
   const designerLoad = dashboardData?.designerLoad || [];
   const recentActivities = dashboardData?.recentActivities || [];
@@ -57,20 +68,24 @@ export default function AdminDashboard() {
       icon: PauseCircle,
       color: "text-red-500",
       bg: "bg-red-500/10",
-      isHoldAlert: counts.holdCase > 0
+      isHoldAlert: holdOpenAll > 0,
+      note: holdOpenAll !== counts.holdCase ? `${holdOpenAll} on hold in total` : undefined,
     },
   ];
 
   return (
-    
+
       <div className="space-y-4 animate-fade-in text-xs">
-        <div className="space-y-0.5">
-          <h1 className="text-xl font-semibold text-foreground">Iconic Connect — Admin</h1>
-          <p className="text-xs text-muted-foreground">Operational overview across all client labs</p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-0.5">
+            <h1 className="text-xl font-semibold text-foreground">Iconic Connect — Admin</h1>
+            <p className="text-xs text-muted-foreground">Cases received {periodPhrase}, across all client labs</p>
+          </div>
+          <DashboardRangeFilter value={range} onChange={setRange} />
         </div>
 
         {/* KPI Row */}
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className={`grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 transition-opacity ${updating ? "opacity-60" : ""}`} aria-busy={updating}>
           {kpis.map((k) => (
             <Card
               key={k.label}
@@ -87,6 +102,7 @@ export default function AdminDashboard() {
                     <p className="text-2xl font-semibold text-foreground mt-0.5">
                       {isLoading ? "..." : k.value}
                     </p>
+                    {k.note && <p className="text-[10px] font-medium text-red-600 mt-0.5">{k.note}</p>}
                   </div>
                   <div className={`p-2 rounded-lg shrink-0 ${k.bg} ${k.color} shadow-sm`}>
                     <k.icon className="h-3.5 w-3.5" />
@@ -119,7 +135,7 @@ export default function AdminDashboard() {
                 </div>
               ) : recentActivities.length === 0 ? (
                 <div className="flex items-center justify-center p-8 text-muted-foreground text-[11px]">
-                  No recent cases found.
+                  No case activity {periodPhrase}.
                 </div>
               ) : (
                 recentActivities.map((act: any) => (
@@ -149,6 +165,7 @@ export default function AdminDashboard() {
           <Card className="shadow-card border-border/50">
             <CardHeader className="p-3.5 pb-2 border-b border-border/60 space-y-0">
               <CardTitle className="text-xs font-semibold">Designer Workload</CardTitle>
+              <p className="text-[10px] text-muted-foreground">Open cases received {periodPhrase}</p>
             </CardHeader>
             <CardContent className="p-3.5 pt-3">
               {isLoading ? (
