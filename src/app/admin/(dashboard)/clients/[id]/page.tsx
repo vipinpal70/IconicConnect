@@ -180,7 +180,7 @@ export default function ClientProfilePage() {
     setRefreshingPrices(true)
     try {
       queryClient.setQueryData(["admin-client-price-list", clientId], await fetchClientPriceList(clientId!, true))
-      toast.success("Refreshed directly from the database")
+      toast.success("Refreshed")
     } catch {
       toast.error("Failed to refresh")
     } finally {
@@ -328,7 +328,7 @@ export default function ClientProfilePage() {
                     disabled={refreshingPrices}
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${refreshingPrices ? "animate-spin" : ""}`} />
-                    Refresh from DB
+                    Refresh
                   </Button>
                   <Button
                     onClick={() => saveMutation.mutate()}

@@ -122,7 +122,7 @@ export default function AdminProfilePage() {
     setRefreshing(true)
     try {
       queryClient.setQueryData(["admin-service-catalog"], await fetchCatalog(true))
-      toast.success("Refreshed directly from the database")
+      toast.success("Refreshed")
     } catch {
       toast.error("Failed to refresh")
     } finally {
@@ -194,7 +194,7 @@ export default function AdminProfilePage() {
                   disabled={refreshing}
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-                  Refresh from DB
+                  Refresh
                 </Button>
                 <Button
                   size="sm"

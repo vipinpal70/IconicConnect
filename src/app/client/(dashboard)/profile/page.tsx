@@ -103,7 +103,7 @@ export default function ProfilePage() {
       const json = await res.json();
       const rows: PriceListEntryFull[] = json?.data ?? [];
       setPriceList(rows.filter((r) => r.isEnabled));
-      toast.success("Refreshed directly from the database");
+      toast.success("Refreshed");
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to refresh price list");
     } finally {

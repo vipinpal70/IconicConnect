@@ -40,7 +40,7 @@ export function ClientPriceListModal({ open, onClose, clientName, rows, loading,
                 className="h-7 text-xs gap-1.5 shrink-0"
                 onClick={onRefresh}
                 disabled={refreshing}
-                title="Bypass cache and reload directly from the database"
+                title="Reload the latest data"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
                 {refreshing ? "Refreshing…" : "Refresh"}
