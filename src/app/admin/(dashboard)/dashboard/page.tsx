@@ -2,7 +2,7 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/card";
 import { Button } from "@/src/components/ui/button";
-import { Inbox, ScanLine, Layers, ShieldCheck, ClipboardCheck, PauseCircle, MapPin, Building2, CalendarDays } from "lucide-react";
+import { Inbox, ScanLine, Layers, ShieldCheck, ClipboardCheck, PauseCircle, CheckCircle2, XCircle, MapPin, Building2, CalendarDays } from "lucide-react";
 import { Badge } from "@/src/components/ui/badge";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -46,6 +46,8 @@ export default function AdminDashboard() {
     internalQc: 0,
     awaitClientApproval: 0,
     holdCase: 0,
+    delivered: 0,
+    cancelled: 0,
     holdOpenAll: 0,
     activeClients: 0,
   };
@@ -71,6 +73,8 @@ export default function AdminDashboard() {
       isHoldAlert: holdOpenAll > 0,
       note: holdOpenAll !== counts.holdCase ? `${holdOpenAll} on hold in total` : undefined,
     },
+    { label: "Delivered", value: counts.delivered ?? 0, icon: CheckCircle2, color: "text-emerald-600", bg: "bg-emerald-500/10" },
+    { label: "Cancelled", value: counts.cancelled ?? 0, icon: XCircle, color: "text-gray-500", bg: "bg-gray-500/10" },
   ];
 
   return (
@@ -85,7 +89,7 @@ export default function AdminDashboard() {
         </div>
 
         {/* KPI Row */}
-        <div className={`grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 transition-opacity ${updating ? "opacity-60" : ""}`} aria-busy={updating}>
+        <div className={`grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3 transition-opacity ${updating ? "opacity-60" : ""}`} aria-busy={updating}>
           {kpis.map((k) => (
             <Card
               key={k.label}
