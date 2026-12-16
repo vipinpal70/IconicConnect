@@ -143,8 +143,9 @@ export function formatActivityLabel(action: string, details: ActivityDetails, ac
  * or shipment/tracking detail to the dental lab — see the milling
  * implementation plan's client visibility rules. Returns the client-facing
  * override for a given internal action, or null if the event is safe to show as-is.
+ * Exported so lab-facing readers of activity_logs (which has no visibility column here) apply the same rule.
  */
-function getClientTimelineOverride(
+export function getClientTimelineOverride(
   action: string,
   details: ActivityDetails
 ): { clientLabel?: string; clientHidden?: boolean } | null {

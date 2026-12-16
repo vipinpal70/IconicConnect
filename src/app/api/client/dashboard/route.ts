@@ -5,7 +5,7 @@ import { cases } from "@/src/db/schema/case";
 import { profiles } from "@/src/db/schema/profile";
 import { activityLogs } from "@/src/db/schema/activity-log";
 import { eq, notInArray, desc, and, isNotNull, gte, sql } from "drizzle-orm";
-import { formatActivityLabel } from "@/src/lib/activity-log";
+import { formatActivityLabel, getClientTimelineOverride } from "@/src/lib/activity-log";
 import { getCachedData, setCachedData } from "@/src/lib/redis-cache";
 import { parseDashboardRange, periodCacheSuffix, volumeSeries } from "@/src/lib/dashboard-range";
 import { localBucketKey } from "@/src/lib/dashboard-range-sql";
@@ -206,13 +206,27 @@ export async function GET(req: NextRequest) {
         .leftJoin(profiles, eq(activityLogs.userId, profiles.id))
         .where(and(eq(cases.clientId, clientId), gte(activityLogs.actionAt, period.from)))
         .orderBy(desc(activityLogs.actionAt))
-        .limit(10);
+        // Read extra rows: some are dropped below as staff-only, and the card shows 10.
+        .limit(50);
 
-      activityTimeline = logs.map((log) => {
+      // Labs only see what the case timeline shows them: activity_logs has no visibility column on this
+      // branch, so apply the same rule the timeline applies when it is written (milling steps, staff
+      // downloads of the lab's files are hidden; some milling events get lab wording).
+      const visibleLogs = logs
+        .map((log) => ({
+          log,
+          override: getClientTimelineOverride(log.action, (typeof log.details === "object" ? log.details : null) as Record<string, unknown> | null),
+        }))
+        .filter(({ override }) => !override?.clientHidden)
+        .slice(0, 10);
+
+      activityTimeline = visibleLogs.map(({ log, override }) => {
         let msg = "";
         const detailsObj = (typeof log.details === "object" ? log.details : null) as any;
 
-        if (log.action === "case.created") {
+        if (override?.clientLabel) {
+          msg = log.caseNumber ? `${override.clientLabel} for case ${log.caseNumber}` : override.clientLabel;
+        } else if (log.action === "case.created") {
           msg = `New case ${log.caseNumber} submitted`;
         } else if (log.action === "case.updated") {
           const status = detailsObj?.changes?.status || detailsObj?.status;
