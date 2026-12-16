@@ -199,6 +199,7 @@ export async function GET(req: NextRequest) {
           action: activityLogs.action,
           details: activityLogs.details,
           actionAt: activityLogs.actionAt,
+          clientLabel: activityLogs.clientLabel,
           caseNumber: cases.caseNumber,
           category: cases.category,
           actorName: profiles.fullName,
@@ -206,7 +207,13 @@ export async function GET(req: NextRequest) {
         .from(activityLogs)
         .innerJoin(cases, eq(activityLogs.caseId, cases.id))
         .leftJoin(profiles, eq(activityLogs.userId, profiles.id))
-        .where(and(eq(cases.clientId, clientId), gte(activityLogs.actionAt, period.from)))
+        .where(and(
+          eq(cases.clientId, clientId),
+          gte(activityLogs.actionAt, period.from),
+          // Labs only see what the case timeline shows them (timelineForClient): staff-only events such as
+          // Iconic downloading the lab's files are stored with client_visible = false.
+          eq(activityLogs.clientVisible, true),
+        ))
         .orderBy(desc(activityLogs.actionAt))
         .limit(10);
 
@@ -214,7 +221,10 @@ export async function GET(req: NextRequest) {
         let msg = "";
         const detailsObj = (typeof log.details === "object" ? log.details : null) as any;
 
-        if (log.action === "case.created") {
+        if (log.clientLabel) {
+          // Lab-facing wording chosen when the event was written wins over the staff label.
+          msg = log.caseNumber ? `${log.clientLabel} for case ${log.caseNumber}` : log.clientLabel;
+        } else if (log.action === "case.created") {
           msg = `New case ${log.caseNumber} submitted`;
         } else if (log.action === "case.updated") {
           const status = detailsObj?.changes?.status || detailsObj?.status;
