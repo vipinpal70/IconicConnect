@@ -35,16 +35,18 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
-    // ?range=&tz= period (default today). KPI counts cover cases received in the period, recent activity
-    // covers cases updated in it, designer workload counts open cases received in it.
+    // ?range=&tz= period (default today). KPI counts cover cases received in the period ("Received" is all
+    // of them, the other cards split them by current status), recent activity covers cases updated in it,
+    // designer workload counts open cases received in it.
     const period = parseDashboardRange(req.nextUrl.searchParams);
     if (!period) {
       return NextResponse.json({ error: "Invalid range" }, { status: 400 });
     }
     const createdInPeriod = gte(cases.createdAt, period.from);
 
-    // v3: keyed per period (dashboard-changes-implement-plan.md); v2 entries are never read again.
-    const cacheKey = `dashboard:admin:v3:${periodCacheSuffix(period)}`;
+    // Keyed per period (dashboard-changes-implement-plan.md). v4: "Received" became every case received in the
+    // period and Delivered/Cancelled were added, so v3 entries (old shape) are never read again.
+    const cacheKey = `dashboard:admin:v4:${periodCacheSuffix(period)}`;
     const cachedData = await getCachedData<any>(cacheKey);
     if (cachedData) {
       return NextResponse.json(cachedData);
@@ -56,12 +58,16 @@ export async function GET(req: NextRequest) {
     const [[statusRow], [holdAllRow], [activeClientsRow]] = await Promise.all([
       db
         .select({
-          received: sql<number>`count(*) filter (where ${cases.status} = 'scan_received')::int`,
+          // Every case received in the period, whatever its status now (the other cards are slices of it).
+          received: sql<number>`count(*)::int`,
           inValidation: sql<number>`count(*) filter (where ${cases.status} in ('scan_verified','scan_not_verified'))::int`,
           inProgress: sql<number>`count(*) filter (where ${cases.status} in ('allocated_to_designer','in_progress','client_feedback'))::int`,
           internalQc: sql<number>`count(*) filter (where ${cases.status} = 'internal_qc')::int`,
           awaitClientApproval: sql<number>`count(*) filter (where ${cases.status} = 'submitted_to_client')::int`,
           holdCase: sql<number>`count(*) filter (where ${cases.status} = 'on_hold')::int`,
+          // Same groups as the ops dashboard's Delivered / Cancelled cards.
+          delivered: sql<number>`count(*) filter (where ${cases.status} in ('approved','delivered'))::int`,
+          cancelled: sql<number>`count(*) filter (where ${cases.status} = 'cancelled')::int`,
         })
         .from(cases)
         .where(createdInPeriod),
@@ -82,6 +88,8 @@ export async function GET(req: NextRequest) {
       internalQc: statusRow?.internalQc || 0,
       awaitClientApproval: statusRow?.awaitClientApproval || 0,
       holdCase: statusRow?.holdCase || 0,
+      delivered: statusRow?.delivered || 0,
+      cancelled: statusRow?.cancelled || 0,
       holdOpenAll: holdAllRow?.value || 0,
       activeClients: activeClientsRow?.value || 0,
     };

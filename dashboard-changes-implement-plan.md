@@ -94,7 +94,7 @@ All dashboard routes accept `?range=today|7d|15d|30d|90d&tz=<IANA>`.
 
 | Route | Change |
 |---|---|
-| `GET /api/admin/dashboard` | KPI counts: `created_at >= from`. Recent activity: `updated_at >= from` (top 10). Designer workload: open cases with `created_at >= from`. Recent clients: unchanged (Q5). |
+| `GET /api/admin/dashboard` | KPI counts: `created_at >= from`. **Received** = every case received in the period (any status); the stage cards split those cases by current status; **Delivered** (approved/delivered) and **Cancelled** were added. *(Changed after testing: with only open-stage cards and Received = `scan_received`, the row barely moved between periods, because older cases are usually closed by now.)* Recent activity: `updated_at >= from` (top 10). Designer workload: open cases with `created_at >= from`. Recent clients: unchanged (Q5). |
 | `GET /api/cases/dashboard/kpis` | Same counts with `created_at >= from`. Adds `holdOpenAll` (all cases on hold now) for the hold alert (Q2). |
 | `GET /api/cases/dashboard/volume` | Cases created from `from` to now, grouped by `bucket` in `tz`, with empty buckets filled in JS (24 hours / 7, 15 or 30 days / 13 weeks). |
 | `GET /api/cases/dashboard/breakdown` | `created_at >= from`. |
