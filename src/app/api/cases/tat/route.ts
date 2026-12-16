@@ -4,6 +4,7 @@ import { cases } from "@/src/db/schema/case";
 import { profiles, subUsers } from "@/src/db/schema/profile";
 import { createClient } from "@/src/lib/supabase/server";
 import { eq, and, gte, isNotNull, sql } from "drizzle-orm";
+import { parseDashboardRange } from "@/src/lib/dashboard-range";
 
 export async function GET(req: NextRequest) {
   try {
@@ -25,12 +26,15 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Profile not found" }, { status: 404 });
     }
 
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    // Cases delivered in the selected dashboard period (?range=&tz=, default today).
+    const period = parseDashboardRange(req.nextUrl.searchParams);
+    if (!period) {
+      return NextResponse.json({ error: "Invalid range" }, { status: 400 });
+    }
 
     const conditions = [
       isNotNull(cases.tat),
-      gte(cases.deliveredTime, thirtyDaysAgo)
+      gte(cases.deliveredTime, period.from)
     ];
 
     if (profile.role === "client" || profile.role === "subuser") {

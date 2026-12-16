@@ -1,6 +1,5 @@
 import { connection } from './queue/client';
 import { publishCaseChange, recheckLabBadges } from './live/publish';
-import { OPS_DASHBOARD_CACHE_KEYS } from './ops-dashboard-keys';
 
 const DEFAULT_TTL = 3600; // 1 hour default cache time
 
@@ -125,13 +124,17 @@ export async function invalidateCasesCache(
     return;
   }
   try {
-    const keysToDelete: string[] = ['cases:base:admin', 'dashboard:admin:v2', 'analytics:admin', ...OPS_DASHBOARD_CACHE_KEYS];
+    const keysToDelete: string[] = ['cases:base:admin', 'analytics:admin'];
+    // Dashboards are cached per period (`…:<range>:<period start>`, see dashboard-range.ts), so they can't be
+    // listed key by key: clear them by pattern, like the case lists.
+    const staffDashboards = [deleteKeysByPattern('dashboard:admin:v3:*'), deleteKeysByPattern('dashboard:ops:*')];
 
     if (clientId) {
       keysToDelete.push(`cases:base:client:${clientId}`);
-      keysToDelete.push(`dashboard:client:${clientId}`);
       await Promise.all([
         connection.del(...keysToDelete),
+        ...staffDashboards,
+        deleteKeysByPattern(`dashboard:client:${clientId}:*`),
         deleteKeysByPattern(`cases:list:client:${clientId}:*`),
         deleteKeysByPattern('cases:list:admin:*'),   // admin view must also refresh
         deleteKeysByPattern(`analytics:client:${clientId}:*`),
@@ -139,6 +142,7 @@ export async function invalidateCasesCache(
     } else {
       await connection.del(...keysToDelete);
       await Promise.all([
+        ...staffDashboards,
         deleteKeysByPattern('cases:list:client:*'),
         deleteKeysByPattern('cases:list:admin:*'),
         deleteKeysByPattern('dashboard:client:*'),
