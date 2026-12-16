@@ -122,7 +122,7 @@ export default function ProfilePage() {
         })
       );
       setPriceListByFlow(Object.fromEntries(entries));
-      toast.success("Refreshed directly from the database");
+      toast.success("Refreshed");
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to refresh price list");
     } finally {

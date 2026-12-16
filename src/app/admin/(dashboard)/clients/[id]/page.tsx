@@ -272,7 +272,7 @@ export default function ClientProfilePage() {
     try {
       const results = await Promise.all(FLOWS.map((flow) => fetchClientPriceList(clientId!, flow, true)))
       FLOWS.forEach((flow, i) => queryClient.setQueryData(["admin-client-price-list", clientId, flow], results[i]))
-      toast.success("Refreshed directly from the database")
+      toast.success("Refreshed")
     } catch {
       toast.error("Failed to refresh")
     } finally {
@@ -470,7 +470,7 @@ export default function ClientProfilePage() {
                     disabled={refreshingPrices}
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${refreshingPrices ? "animate-spin" : ""}`} />
-                    Refresh from DB
+                    Refresh
                   </Button>
                   <Button
                     onClick={() => saveMutation.mutate()}

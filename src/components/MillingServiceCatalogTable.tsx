@@ -183,7 +183,7 @@ export function MillingServiceCatalogTable({ centerId, serviceType }: { centerId
   })
 
   const hardRefresh = async () => {
-    if (dirty && !confirm("This discards any unsaved changes in this tab and reloads straight from the database. Continue?")) {
+    if (dirty && !confirm("This discards any unsaved changes in this tab and reloads the latest data. Continue?")) {
       return
     }
     setRefreshing(true)
@@ -192,7 +192,7 @@ export function MillingServiceCatalogTable({ centerId, serviceType }: { centerId
       setRows(fresh)
       setDirty(false)
       queryClient.setQueryData(queryKey, fresh)
-      toast.success("Refreshed directly from the database")
+      toast.success("Refreshed")
     } catch {
       toast.error("Failed to refresh")
     } finally {
@@ -211,10 +211,10 @@ export function MillingServiceCatalogTable({ centerId, serviceType }: { centerId
           type="button" size="sm" variant="ghost" className="h-7 text-xs gap-1.5"
           onClick={hardRefresh}
           disabled={refreshing}
-          title="Bypass cache and reload directly from the database"
+          title="Reload the latest data"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-          {refreshing ? "Refreshing…" : "Hard refresh"}
+          {refreshing ? "Refreshing…" : "Refresh"}
         </Button>
       </div>
 

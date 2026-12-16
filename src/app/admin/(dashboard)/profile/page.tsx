@@ -145,7 +145,7 @@ export default function AdminProfilePage() {
     try {
       const results = await Promise.all(FLOWS.map((flow) => fetchCatalog(flow, true)))
       FLOWS.forEach((flow, i) => queryClient.setQueryData(["admin-service-catalog", flow], results[i]))
-      toast.success("Refreshed directly from the database")
+      toast.success("Refreshed")
     } catch {
       toast.error("Failed to refresh")
     } finally {
@@ -217,7 +217,7 @@ export default function AdminProfilePage() {
                   disabled={refreshing}
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-                  Refresh from DB
+                  Refresh
                 </Button>
                 <Button
                   size="sm"
