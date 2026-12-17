@@ -195,7 +195,7 @@ export async function notifyTutorialCreated(input: {
 export async function notifyDesignCentre(
   millingCenterId: string,
   caseId: string,
-  event: 'assigned' | 'withdrawn' | 'revision_requested',
+  event: 'assigned' | 'withdrawn' | 'revision_requested' | 'resumed',
   actorUserId: string
 ) {
   const [caseRecord] = await db.select().from(cases).where(eq(cases.id, caseId)).limit(1)
@@ -218,7 +218,14 @@ export async function notifyDesignCentre(
     assigned: {
       type: NotificationType.CASE_ASSIGNED,
       title: `New design assignment: ${caseRecord.caseNumber}`,
-      message: `Case ${caseRecord.caseNumber} has been assigned to your centre for design.`,
+      message: `Case ${caseRecord.caseNumber} has been assigned to your centre for design.${
+        caseRecord.status === 'on_hold' ? ' It is On Hold, so please wait for the hold to be released before starting.' : ''
+      }`,
+    },
+    resumed: {
+      type: NotificationType.CASE_STATUS_CHANGED,
+      title: `Hold released: ${caseRecord.caseNumber}`,
+      message: `Case ${caseRecord.caseNumber} is no longer On Hold. You can start the design.`,
     },
     withdrawn: {
       type: NotificationType.CASE_STATUS_CHANGED,

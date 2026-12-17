@@ -101,8 +101,12 @@ export function AssignDesignPartnerDialog({
 				);
 			return res.json();
 		},
-		onSuccess: () => {
-			toast.success("Case assigned to design partner");
+		onSuccess: (res: { data?: { status?: string } }) => {
+			toast.success(
+				res.data?.status === "on_hold"
+					? "Design partner assigned. The case stays On Hold until you resume it."
+					: "Case assigned to design partner",
+			);
 			queryClient.invalidateQueries({ queryKey: ["admin-cases"] });
 			queryClient.invalidateQueries({ queryKey: ["admin-milling-cases-list"] });
 			onAssigned?.();

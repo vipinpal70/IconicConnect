@@ -16,6 +16,7 @@ import { canTransitionCaseStatus } from '@/src/lib/case-status-transitions';
 import { canCancelCase } from '@/src/lib/case-utils';
 import type { CaseStatus, ServiceType } from '@/src/lib/case-status-mapping';
 import { millingCaseAssignments } from '@/src/db/schema/milling';
+import { partnerToResume } from '@/src/lib/milling/assignment';
 import { denyUnlessMillingAssigned, timelineForClient, isLabRole, stripStaffOnlyCaseFields } from '@/src/lib/case-access';
 
 const CASE_DETAIL_TTL = 300 // 5 minutes
@@ -526,6 +527,12 @@ export async function PUT(
       return NextResponse.json({ error: 'Forbidden: Unauthorized role' }, { status: 403 });
     }
 
+    // Resuming a case whose design is with a partner centre hands it back to that centre
+    const resumedPartnerId = updateData.status === 'scan_received' && caseRecord.status === 'on_hold' && caseRecord.designSource === 'partner'
+      ? await partnerToResume(id)
+      : null;
+    if (resumedPartnerId) updateData.status = 'allocated_to_designer';
+
     // Auto-timestamp: first time work starts
     if (updateData.status === 'in_progress' && !caseRecord.startTime) {
       updateData.startTime = new Date()
@@ -665,6 +672,12 @@ export async function PUT(
           link: caseUrl,
         }).catch(err => console.error(`[NotificationTrigger] Failed to dispatch ${type}:`, err));
       };
+
+      if (resumedPartnerId) {
+        notifyDesignCentre(resumedPartnerId, id, 'resumed', actorUserId).catch((err) =>
+          console.error('[CaseNotificationTrigger] Failed to notify design centre of resume:', err)
+        );
+      }
 
       // 1. Case Assigned: designerId changed
       if (updateData.designerId !== undefined && updateData.designerId !== caseRecord.designerId) {

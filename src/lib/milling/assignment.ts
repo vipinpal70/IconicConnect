@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { db } from '@/src/db'
 import { cases } from '@/src/db/schema/case'
 import { profiles, type Profile } from '@/src/db/schema/profile'
@@ -58,7 +58,8 @@ async function getAssignment(caseId: string): Promise<MillingCaseAssignment | nu
  * internal-designer allocation already uses. Sets `cases.status =
  * 'allocated_to_designer'`, `cases.designSource = 'partner'`, and (if
  * `qcId` is given) the QC lead in the same action, since a partner centre
- * has no way to pick one itself.
+ * has no way to pick one itself. A case on hold stays on hold: "Resume Case"
+ * is what hands it to the centre (see partnerToResume).
  */
 export async function assignDesignCentre(params: {
   caseId: string
@@ -94,7 +95,13 @@ export async function assignDesignCentre(params: {
 
   await db
     .update(cases)
-    .set({ status: 'allocated_to_designer', designSource: 'partner', qcId: params.qcId, updatedAt: new Date() })
+    .set({
+      // Decided in the write itself, so a hold placed at the same moment is kept too
+      status: sql`case when ${cases.status} = 'on_hold' then ${cases.status} else 'allocated_to_designer'::case_status end`,
+      designSource: 'partner',
+      qcId: params.qcId,
+      updatedAt: new Date(),
+    })
     .where(eq(cases.id, params.caseId))
 
   await recordHistory({
@@ -110,6 +117,19 @@ export async function assignDesignCentre(params: {
     await notifyDesignCentre(previousDesignCenterId, params.caseId, 'withdrawn', params.actorId).catch(() => {})
   }
   await notifyDesignCentre(params.centerId, params.caseId, 'assigned', params.actorId).catch(() => {})
+}
+
+/**
+ * The centre a resumed case goes back to for design, or null when design isn't
+ * with a partner. Scan Received (the usual resume point) is a dead end for a
+ * partner case: the centre can only start from `allocated_to_designer`. A case
+ * handed to production after its design is not a design hand-off any more.
+ */
+export async function partnerToResume(caseId: string): Promise<string | null> {
+  const a = await getAssignment(caseId)
+  if (!a?.designCenterId) return null
+  if (a.productionAssignedAt && !(a.designAssignedAt && a.designAssignedAt > a.productionAssignedAt)) return null
+  return a.designCenterId
 }
 
 /**
