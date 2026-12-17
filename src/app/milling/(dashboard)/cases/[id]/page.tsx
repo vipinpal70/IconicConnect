@@ -12,7 +12,7 @@ import { Textarea } from "@/src/components/ui/textarea";
 import { MillingStatusBadge, type MillingStatus } from "@/src/components/MillingStatusBadge";
 import { INTERNAL_STATUS_LABELS, type CaseTimelineEvent } from "@/src/db/schema/case";
 import { millingStatusEnum } from "@/src/db/schema/milling";
-import { ArrowLeft, Download, Upload, MessageSquareWarning, Truck, PenTool } from "lucide-react";
+import { ArrowLeft, Ban, Download, PauseCircle, Upload, MessageSquareWarning, Truck, PenTool } from "lucide-react";
 import { toast } from "sonner";
 
 interface CaseFileRow {
@@ -145,7 +145,10 @@ export default function MillingCaseDetailPage({ params }: { params: Promise<{ id
       toast.success("Status updated");
       invalidate();
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: Error) => {
+      toast.error(err.message);
+      invalidate(); // refused when the case was held or cancelled since this page loaded: show the notice
+    },
   });
 
   // Design-leg status transitions (Start Design / Resume / Submit for
@@ -252,6 +255,8 @@ export default function MillingCaseDetailPage({ params }: { params: Promise<{ id
   }
 
   const currentStatus = status ?? record.millingStatus;
+  const isOnHold = record.status === "on_hold";
+  const isCancelled = record.status === "cancelled";
   const isDesignActionable = record.isDesignCentre && ["allocated_to_designer", "in_progress", "client_feedback"].includes(record.status);
 
   return (
@@ -271,6 +276,25 @@ export default function MillingCaseDetailPage({ params }: { params: Promise<{ id
           {record.isProductionCentre && record.millingStatus && <MillingStatusBadge status={record.millingStatus} />}
         </div>
       </div>
+
+      {(isOnHold || isCancelled) && (
+        <div
+          role="status"
+          className={`flex items-start gap-3 rounded-lg border-2 p-4 text-sm ${
+            isOnHold ? "border-red-500 bg-red-50 text-red-800" : "border-slate-300 bg-slate-50 text-slate-700"
+          }`}
+        >
+          {isOnHold ? <PauseCircle className="h-5 w-5 shrink-0" aria-hidden /> : <Ban className="h-5 w-5 shrink-0" aria-hidden />}
+          <div>
+            <p className="font-semibold">{isOnHold ? "This case is On Hold" : "This case has been cancelled"}</p>
+            <p>
+              {isOnHold
+                ? "Please stop work on it. You can continue once Iconic or the lab releases the hold."
+                : "Please stop work on it. No further updates are needed."}
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <Card className="shadow-card lg:col-span-1">
@@ -488,7 +512,7 @@ export default function MillingCaseDetailPage({ params }: { params: Promise<{ id
                   </Select>
                   <p className="text-[11px] text-muted-foreground">Only forward moves are offered — a case can&apos;t be walked back to an earlier stage from here.</p>
                 </div>
-                <Button disabled={statusMutation.isPending || !currentStatus} onClick={() => currentStatus && statusMutation.mutate(currentStatus)}>
+                <Button disabled={statusMutation.isPending || !currentStatus || isOnHold || isCancelled} onClick={() => currentStatus && statusMutation.mutate(currentStatus)}>
                   {statusMutation.isPending ? "Saving…" : "Save status"}
                 </Button>
               </div>

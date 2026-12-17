@@ -188,6 +188,11 @@ function MillingCasesPageInner() {
                               {designStatusLabel(c.status)}
                             </span>
                           )}
+                          {c.queue === "production" && (c.status === "on_hold" || c.status === "cancelled") && (
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap bg-red-50 text-red-700 border border-red-200">
+                              {INTERNAL_STATUS_LABELS[c.status]}
+                            </span>
+                          )}
                           {c.queue === "design" && c.committedToProduction && (
                             <span title="This case is already committed to your centre for milling once QC approves">
                               <Link2 className="h-3.5 w-3.5 text-muted-foreground" />
