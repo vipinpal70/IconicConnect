@@ -2,7 +2,7 @@ import 'dotenv/config'
 import { db } from '../src/db'
 import { cases } from '../src/db/schema/case'
 import { activityLogs } from '../src/db/schema/activity-log'
-import { eq } from 'drizzle-orm'
+import { and, eq, isNull, lte, or } from 'drizzle-orm'
 
 /**
  * One-off backfill for cases stuck at status='submitted_to_client' whose
@@ -35,6 +35,7 @@ async function main() {
 
   let approvedCount = 0
   let skippedRecent = 0
+  let skippedChanged = 0
   let failedCount = 0
 
   for (const c of pending) {
@@ -61,8 +62,10 @@ async function main() {
         ? Math.round((deliveredTime.getTime() - c.startTime.getTime()) / 60000)
         : null
 
-      await db.transaction(async (tx) => {
-        await tx
+      const approved = await db.transaction(async (tx) => {
+        // Checked again in the write itself (same rule as resolveSubmittedDate): a case put on hold,
+        // cancelled, rejected or resubmitted since the query above must keep its new status.
+        const updated = await tx
           .update(cases)
           .set({
             status: 'approved',
@@ -71,7 +74,17 @@ async function main() {
             deliveredTime,
             tat,
           })
-          .where(eq(cases.id, c.id))
+          .where(and(
+            eq(cases.id, c.id),
+            eq(cases.status, 'submitted_to_client'),
+            or(
+              lte(cases.submittedToClientAt, threshold),
+              and(isNull(cases.submittedToClientAt), lte(cases.updatedAt, threshold)),
+            ),
+          ))
+          .returning({ id: cases.id })
+        if (updated.length === 0) return false
+
         await tx.insert(activityLogs).values({
           caseId: c.id,
           actorName: 'System',
@@ -79,7 +92,14 @@ async function main() {
           label: 'Auto-approved by system',
           clientVisible: true,
         })
+        return true
       })
+
+      if (!approved) {
+        skippedChanged++
+        console.log(`  -> skipped, it changed since the check.`)
+        continue
+      }
 
       approvedCount++
       console.log(`  -> approved.`)
@@ -89,7 +109,7 @@ async function main() {
     }
   }
 
-  console.log(`\n=== Done. ${apply ? 'Approved' : 'Would approve'}: ${approvedCount}. Skipped (recent): ${skippedRecent}. Failed: ${failedCount}. ===\n`)
+  console.log(`\n=== Done. ${apply ? 'Approved' : 'Would approve'}: ${approvedCount}. Skipped (recent): ${skippedRecent}. Skipped (changed): ${skippedChanged}. Failed: ${failedCount}. ===\n`)
   if (!apply) {
     console.log(`This was a dry run — no changes were made. Re-run with --apply to write changes.\n`)
   }
