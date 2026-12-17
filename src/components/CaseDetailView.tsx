@@ -1088,11 +1088,24 @@ export function CaseDetailView({
 					)}
 
 					{caseRecord.holdReason && (
-						<div className="p-4 rounded-lg border-2 border-red-500 bg-red-50 text-red-900 text-xs font-medium flex flex-col gap-1 shadow-[0_0_0_3px_rgba(239,68,68,0.15)]">
-							<span className="font-bold flex items-center gap-1.5 text-red-600">
-								⏸ On Hold — Reason
+						// The reason is kept after a hold ends, so only a case on hold now gets the alert look
+						<div
+							className={`p-4 rounded-lg text-xs font-medium flex flex-col gap-1 ${
+								caseRecord.status === "on_hold"
+									? "border-2 border-red-500 bg-red-50 text-red-800 shadow-[0_0_0_3px_rgba(239,68,68,0.15)]"
+									: "border border-slate-200 bg-slate-50 text-slate-700"
+							}`}
+						>
+							<span
+								className={`flex items-center gap-1.5 ${
+									caseRecord.status === "on_hold" ? "font-bold text-red-600" : "font-semibold"
+								}`}
+							>
+								{caseRecord.status === "on_hold"
+									? "⏸ On Hold — Reason"
+									: "Previously On Hold — Reason"}
 							</span>
-							<p className="whitespace-pre-wrap font-normal mt-0.5 text-red-800">
+							<p className="whitespace-pre-wrap font-normal mt-0.5">
 								{caseRecord.holdReason}
 							</p>
 							{holdImages.length > 0 && (
@@ -1102,7 +1115,11 @@ export function CaseDetailView({
 										setHoldImagesPreviewIndex(0);
 										setIsHoldImagesPreviewOpen(true);
 									}}
-									className="mt-1.5 self-start motion-safe:animate-pulse rounded-md border-2 border-red-500 bg-white px-3.5 py-1 text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors"
+									className={`mt-1.5 self-start rounded-md bg-white px-3.5 py-1 text-xs font-semibold transition-colors ${
+										caseRecord.status === "on_hold"
+											? "motion-safe:animate-pulse border-2 border-red-500 text-red-600 hover:bg-red-50"
+											: "border border-slate-300 text-slate-700 hover:bg-slate-100"
+									}`}
 								>
 									Preview Images{holdImages.length > 1 ? ` (${holdImages.length})` : ""}
 								</button>
