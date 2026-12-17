@@ -29,16 +29,13 @@ export async function runAutoApprove() {
     )
   }
 
-  const pendingCases = await db
-    .select()
-    .from(cases)
-    .where(
-      and(
-        eq(cases.status, 'submitted_to_client'),
-        isNotNull(cases.submittedToClientAt),
-        lte(cases.submittedToClientAt, threshold)
-      )
-    )
+  const eligible = and(
+    eq(cases.status, 'submitted_to_client'),
+    isNotNull(cases.submittedToClientAt),
+    lte(cases.submittedToClientAt, threshold)
+  )
+
+  const pendingCases = await db.select().from(cases).where(eligible)
 
   console.log(`[AutoApprove] Found ${pendingCases.length} case(s) eligible for auto-approval.`)
 
@@ -48,7 +45,9 @@ export async function runAutoApprove() {
       const tat = c.startTime
         ? Math.round((deliveredTime.getTime() - c.startTime.getTime()) / 60000)
         : null
-      await db
+      // Eligibility is checked again in the write itself: a case put on hold, cancelled, rejected or
+      // resubmitted since the query above must keep its new status.
+      const approved = await db
         .update(cases)
         .set({
           status: 'approved',
@@ -57,7 +56,13 @@ export async function runAutoApprove() {
           tat,
           updatedAt: new Date(),
         })
-        .where(eq(cases.id, c.id))
+        .where(and(eq(cases.id, c.id), eligible))
+        .returning({ id: cases.id })
+
+      if (approved.length === 0) {
+        console.log(`[AutoApprove] Skipped case ${c.caseNumber} (${c.id}) — it changed since the check.`)
+        continue
+      }
 
       // Lists, dashboards (cached for an hour) and the case page, as for any other case change; open pages hear it
       await invalidateCasesCache(c.clientId, c.id)

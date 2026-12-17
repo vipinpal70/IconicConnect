@@ -2,7 +2,7 @@ import 'dotenv/config'
 import { randomUUID } from 'node:crypto'
 import { db } from '../src/db'
 import { cases, type CaseTimelineEvent } from '../src/db/schema/case'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, isNull, lte, or, sql } from 'drizzle-orm'
 
 /**
  * One-off backfill for cases stuck at status='submitted_to_client' whose
@@ -46,6 +46,7 @@ async function main() {
 
   let approvedCount = 0
   let skippedRecent = 0
+  let skippedChanged = 0
   let failedCount = 0
 
   for (const c of pending) {
@@ -81,7 +82,9 @@ async function main() {
         actionTime: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }),
       }
 
-      await db
+      // Checked again in the write itself: a case put on hold, cancelled, rejected or resubmitted (which
+      // stamps a new date) since the query above must keep its new status.
+      const approved = await db
         .update(cases)
         .set({
           status: 'approved',
@@ -92,7 +95,18 @@ async function main() {
           updatedAt: new Date(),
           timeline: sql`coalesce(${cases.timeline}, '[]'::jsonb) || ${JSON.stringify([timelineEvent])}::jsonb`,
         })
-        .where(eq(cases.id, c.id))
+        .where(and(
+          eq(cases.id, c.id),
+          eq(cases.status, 'submitted_to_client'),
+          or(isNull(cases.submittedToClientAt), lte(cases.submittedToClientAt, threshold)),
+        ))
+        .returning({ id: cases.id })
+
+      if (approved.length === 0) {
+        skippedChanged++
+        console.log(`  -> skipped, it changed since the check.`)
+        continue
+      }
 
       approvedCount++
       console.log(`  -> approved.`)
@@ -102,7 +116,7 @@ async function main() {
     }
   }
 
-  console.log(`\n=== Done. ${apply ? 'Approved' : 'Would approve'}: ${approvedCount}. Skipped (recent): ${skippedRecent}. Failed: ${failedCount}. ===\n`)
+  console.log(`\n=== Done. ${apply ? 'Approved' : 'Would approve'}: ${approvedCount}. Skipped (recent): ${skippedRecent}. Skipped (changed): ${skippedChanged}. Failed: ${failedCount}. ===\n`)
   if (!apply) {
     console.log(`This was a dry run — no changes were made. Re-run with --apply to write changes.\n`)
   }
