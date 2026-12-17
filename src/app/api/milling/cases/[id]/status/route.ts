@@ -7,6 +7,12 @@ import { requireMillingUser } from '@/src/lib/milling/portal-guard'
 import { logActivity } from '@/src/lib/activity-log'
 import { invalidateCasesCache } from '@/src/lib/redis-cache'
 
+// A hold lasts until it is released and a cancellation is final: production progress must not end either.
+const BLOCKED_MESSAGES: Partial<Record<string, string>> = {
+  on_hold: 'This case is On Hold. Its production status cannot change until the hold is released.',
+  cancelled: 'This case has been cancelled. Its production status can no longer change.',
+}
+
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -33,17 +39,31 @@ export async function PATCH(
       return NextResponse.json({ error: 'Case not found or not assigned to your centre' }, { status: 404 })
     }
 
-    const [updated] = await db
-      .update(millingCaseAssignments)
-      .set({ millingStatus: status, updatedAt: new Date() })
-      .where(eq(millingCaseAssignments.id, assignment.id))
-      .returning()
+    const result = await db.transaction(async (tx) => {
+      // Locked, so a hold or cancellation made at the same moment is either seen here or applied after this
+      const [current] = await tx.select({ status: cases.status }).from(cases).where(eq(cases.id, id)).for('update')
+      const blocked = BLOCKED_MESSAGES[current?.status ?? '']
+      if (blocked) return { blocked }
 
-    const [caseRecord] = await db
-      .update(cases)
-      .set({ status, updatedAt: new Date() })
-      .where(eq(cases.id, id))
-      .returning()
+      const [updated] = await tx
+        .update(millingCaseAssignments)
+        .set({ millingStatus: status, updatedAt: new Date() })
+        .where(eq(millingCaseAssignments.id, assignment.id))
+        .returning()
+
+      const [caseRecord] = await tx
+        .update(cases)
+        .set({ status, updatedAt: new Date() })
+        .where(eq(cases.id, id))
+        .returning()
+
+      return { updated, caseRecord }
+    })
+
+    if ('blocked' in result) {
+      return NextResponse.json({ error: result.blocked }, { status: 409 })
+    }
+    const { updated, caseRecord } = result
 
     await invalidateCasesCache(caseRecord?.clientId, id).catch(() => {})
 
