@@ -27,6 +27,7 @@ import { BulkOutputUploadModal } from "@/src/components/BulkOutputUploadModal";
 import { withCaseScopedName } from "@/src/lib/case-file-keys";
 import { needsNameOverride } from "@/src/lib/bulk-output-matching";
 import { BulkDownloadDialog } from "@/src/components/bulk-download/BulkDownloadDialog";
+import { STAFF_STATUS_FILTERS, describeSince, findStatusFilter, readCaseListLink, rowMatchesSince, type CaseListSince } from "@/src/lib/case-status-groups";
 import { useBulkSelection } from "@/src/components/bulk-download/useBulkSelection";
 import { HoldImagesField, type PendingHoldImage } from "@/src/components/HoldImagesField";
 
@@ -74,6 +75,8 @@ type OpsCase = {
   category?: string | null;
   status: string;
   createdAt?: string | Date | null;
+  deliveredTime?: string | Date | null;
+  updatedAt?: string | Date | null;
   designerId?: string | null;
   designerName?: string | null;
   clientDisplayName?: string | null;
@@ -208,22 +211,8 @@ const validateFile = (file: File): { isValid: boolean; error?: string } => {
   return { isValid: true };
 };
 
-const statusFilters: string[] = [
-  "All", "Submitted", "In Validation", "In Design", "Internal QC",
-  "Pending Client Approval", "Feedback", "On Hold", "Completed", "Cancelled",
-];
-
-const STATUS_FILTER_MAP: Record<string, string[]> = {
-  "Submitted": ["scan_received", "allocated_to_designer"],
-  "In Validation": ["scan_verified", "scan_not_verified"],
-  "In Design": ["in_progress", "client_feedback"],
-  "Internal QC": ["internal_qc"],
-  "Pending Client Approval": ["submitted_to_client", "change_requested"],
-  "Feedback": ["client_feedback"],
-  "On Hold": ["on_hold"],
-  "Completed": ["approved", "delivered"],
-  "Cancelled": ["cancelled"],
-};
+// Status buttons: one per status group, the same groups (and names) as the dashboard cards
+// (src/lib/case-status-groups.ts). The button value is the group key, which is also the ?status= of a card link.
 
 // Cases load 100 per page, newest first; "Load more" keeps appending pages with no overall cap.
 const CASES_PAGE_SIZE = 100;
@@ -251,9 +240,10 @@ type AppliedCaseFilters = {
   assignedTo: string; // "", "mine", or a user id
   from: string;
   to: string;
+  since: CaseListSince | null; // from a dashboard card: received / approved / closed since the period start
 };
 const EMPTY_CASE_FILTERS: AppliedCaseFilters = {
-  search: "", statuses: [], category: "", clientId: "", assignedTo: "", from: "", to: "",
+  search: "", statuses: [], category: "", clientId: "", assignedTo: "", from: "", to: "", since: null,
 };
 
 function buildCasesQuery(f: AppliedCaseFilters, limit: number, page: number): string {
@@ -265,6 +255,10 @@ function buildCasesQuery(f: AppliedCaseFilters, limit: number, page: number): st
   if (f.assignedTo) p.set("assignedTo", f.assignedTo);
   if (f.from) p.set("from", f.from);
   if (f.to) p.set("to", f.to);
+  if (f.since) {
+    p.set("since", f.since.at);
+    p.set("sinceBy", f.since.by);
+  }
   return `/api/cases?${p.toString()}`;
 }
 
@@ -344,9 +338,13 @@ export default function CasesPage() {
   const [clientFilter, setClientFilter] = useState<string>("All");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [since, setSince] = useState<CaseListSince | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
 
   const [cases, setCases] = useState<OpsCase[]>([]);
+  // How many cases match in all (first page of a filtered load), with the query it was counted for: "Apply"
+  // narrows the loaded rows without a request, and the count is shown only while it still describes them.
+  const [total, setTotal] = useState<{ n: number; query: string } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [hasMore, setHasMore] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -364,16 +362,21 @@ export default function CasesPage() {
   const fetchPageJson = async (page: number) => {
     const res = await fetch(buildCasesQuery(appliedRef.current, CASES_PAGE_SIZE, page));
     if (!res.ok) throw new Error("Failed to load cases");
-    return res.json() as Promise<{ data?: OpsCase[]; hasMore?: boolean }>;
+    return res.json() as Promise<{ data?: OpsCase[]; hasMore?: boolean; total?: number }>;
   };
+
+  const countOf = (json: { total?: number } | undefined, query: string) =>
+    json?.total === undefined ? null : { n: json.total, query };
 
   const fetchCases = async (showLoading = true) => {
     if (showLoading) setIsLoading(true);
     try {
       const pages = Math.max(loadedPagesRef.current, 1);
+      const query = buildCasesQuery(appliedRef.current, CASES_PAGE_SIZE, 1);
       const results = await Promise.all(Array.from({ length: pages }, (_, i) => fetchPageJson(i + 1)));
       setCases(dedupeById(results.flatMap((r) => (Array.isArray(r.data) ? r.data : []))));
       setHasMore(results[results.length - 1]?.hasMore ?? false);
+      setTotal(countOf(results[0], query));
     } catch (err) {
       console.error("Error fetching cases:", err);
       toast.error("Failed to fetch cases");
@@ -384,12 +387,13 @@ export default function CasesPage() {
 
   const snapshotFilters = (): AppliedCaseFilters => ({
     search: search.trim(),
-    statuses: statusFilter === "All" ? [] : (STATUS_FILTER_MAP[statusFilter] ?? []),
+    statuses: [...(findStatusFilter(STAFF_STATUS_FILTERS, statusFilter)?.statuses ?? [])],
     category: typeFilter === "All" ? "" : typeFilter,
     clientId: clientFilter === "All" ? "" : clientFilter,
     assignedTo: assignedFilter === "All" ? "" : assignedFilter,
     from,
     to,
+    since,
   });
 
   // Apply — narrow the cases already loaded in the browser. No network call.
@@ -423,7 +427,14 @@ export default function CasesPage() {
     setClientFilter("All");
     setFrom("");
     setTo("");
+    setSince(null);
     void runFetch(EMPTY_CASE_FILTERS);
+  };
+
+  // The dashboard card's "since" chip: dropping it re-runs the list without it.
+  const clearSince = () => {
+    setSince(null);
+    void runFetch({ ...snapshotFilters(), since: null });
   };
 
   const handleLoadMore = async () => {
@@ -449,9 +460,11 @@ export default function CasesPage() {
   // cases; rows loaded via "Load more" beyond the first page are left untouched.
   const refreshFirstPage = async () => {
     try {
+      const query = buildCasesQuery(appliedRef.current, CASES_PAGE_SIZE, 1);
       const json = await fetchPageJson(1);
       const freshRows: OpsCase[] = Array.isArray(json.data) ? json.data : [];
       const freshById = new Map(freshRows.map((r) => [r.id, r]));
+      if (json.total !== undefined) setTotal(countOf(json, query));
       setCases((prev) => {
         const prevIds = new Set(prev.map((c) => c.id));
         const newOnes = freshRows.filter((r) => !prevIds.has(r.id));
@@ -472,18 +485,40 @@ export default function CasesPage() {
       if (loadedPagesRef.current !== pages || buildCasesQuery(appliedRef.current, CASES_PAGE_SIZE, 1) !== url) return;
       setCases(dedupeById(results.flatMap((r) => (Array.isArray(r.data) ? r.data : []))));
       setHasMore(results[results.length - 1]?.hasMore ?? false);
+      setTotal(countOf(results[0], url));
     } catch (err) {
       console.error("Error refreshing cases:", err);
     }
   };
 
-  // Initial load (top CASES_PAGE_SIZE, no filters); live updates keep it fresh from there.
+  // Initial load (top CASES_PAGE_SIZE); live updates keep it fresh from there. A dashboard card link
+  // (?status=&since=&sinceBy=&assigned=mine) opens the list already filtered to the cases the card counts.
   useEffect(() => {
     loadedPagesRef.current = 1;
-    const timeoutId = window.setTimeout(() => { void fetchCases(); }, 0);
+    // Deferred, like the first load: the card link's filters are set outside the effect body.
+    const timeoutId = window.setTimeout(() => {
+      const link = readCaseListLink(new URLSearchParams(window.location.search));
+      const linkStatus = findStatusFilter(STAFF_STATUS_FILTERS, link.status);
+      if (linkStatus || link.since || link.mine) {
+        if (linkStatus) setStatusFilter(linkStatus.key);
+        if (link.since) setSince(link.since);
+        if (link.mine) setAssignedFilter("mine");
+        const next: AppliedCaseFilters = {
+          ...EMPTY_CASE_FILTERS,
+          statuses: [...(linkStatus?.statuses ?? [])],
+          assignedTo: link.mine ? "mine" : "",
+          since: link.since ?? null,
+        };
+        appliedRef.current = next;
+        setAppliedFilters(next);
+      }
+      void fetchCases();
+    }, 0);
     return () => window.clearTimeout(timeoutId);
   }, []);
-  const filtersApplied = buildCasesQuery(appliedFilters, CASES_PAGE_SIZE, 1) !== buildCasesQuery(EMPTY_CASE_FILTERS, CASES_PAGE_SIZE, 1);
+  const appliedQuery = buildCasesQuery(appliedFilters, CASES_PAGE_SIZE, 1);
+  const filtersApplied = appliedQuery !== buildCasesQuery(EMPTY_CASE_FILTERS, CASES_PAGE_SIZE, 1);
+  const matchCount = filtersApplied && total?.query === appliedQuery ? total.n : null;
   const { updatesAvailable, clearUpdates } = useLiveCases<OpsCase>({
     rows: cases,
     url: () => buildCasesQuery(appliedRef.current, CASES_PAGE_SIZE, 1),
@@ -1045,11 +1080,12 @@ export default function CasesPage() {
       const matchesStatus = f.statuses.length === 0 || f.statuses.includes(c.status);
       const matchesType = !f.category || c.category === f.category;
       const matchesClient = !f.clientId || c.clientId === f.clientId;
-      const matchesAssigned = !f.assignedTo || !assignedId || c.designerId === assignedId || c.qcId === assignedId;
+      const matchesAssigned = !f.assignedTo || !assignedId || c.designerId === assignedId || c.qcId === assignedId || c.accountManagerId === assignedId;
       const createdAtDate = c.createdAt ? new Date(c.createdAt).toISOString().split("T")[0] : "";
       const matchesFrom = !f.from || createdAtDate >= f.from;
       const matchesTo = !f.to || createdAtDate <= f.to;
-      return matchesSearch && matchesStatus && matchesType && matchesClient && matchesAssigned && matchesFrom && matchesTo;
+      const matchesSince = rowMatchesSince(c, f.since);
+      return matchesSearch && matchesStatus && matchesType && matchesClient && matchesAssigned && matchesFrom && matchesTo && matchesSince;
     });
   }, [cases, appliedFilters, activeUserId]);
 
@@ -1223,7 +1259,9 @@ export default function CasesPage() {
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div>
             <h1 className="text-xl font-semibold text-foreground">Cases</h1>
-            <p className="text-xs text-muted-foreground mt-0.5">{filtered.length} shown{hasMore ? " · more available" : ""}</p>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {matchCount !== null ? `${matchCount} match · ` : ""}{filtered.length} shown{hasMore ? " · more available" : ""}
+            </p>
           </div>
           <div className="flex gap-2 items-center">
             {!approveSelectMode && (
@@ -1372,8 +1410,8 @@ export default function CasesPage() {
               </Select>
             </div>
             <div className="flex gap-1 flex-wrap pt-0.5">
-              {statusFilters.map((s) => (
-                <Button key={s} variant={statusFilter === s ? "default" : "outline"} size="sm" className="h-7 px-2.5 text-xs font-normal" onClick={() => setStatusFilter(s)}>{s}</Button>
+              {[{ key: "All", label: "All" }, ...STAFF_STATUS_FILTERS].map((o) => (
+                <Button key={o.key} variant={statusFilter === o.key ? "default" : "outline"} size="sm" className="h-7 px-2.5 text-xs font-normal" onClick={() => setStatusFilter(o.key)}>{o.label}</Button>
               ))}
             </div>
             {/* Date range + actions — below every other filter */}
@@ -1381,6 +1419,14 @@ export default function CasesPage() {
               <span className="text-[11px] font-medium text-muted-foreground">Date range</span>
               <Input type="date" aria-label="From date" value={from} onChange={(e) => setFrom(e.target.value)} className="w-full sm:w-36 h-8 text-xs" />
               <Input type="date" aria-label="To date" value={to} onChange={(e) => setTo(e.target.value)} className="w-full sm:w-36 h-8 text-xs" />
+              {since && (
+                <span className="inline-flex items-center gap-1 h-7 rounded-full bg-primary/10 text-primary px-2.5 text-[11px] font-medium">
+                  {describeSince(since)}
+                  <button type="button" aria-label="Remove this date filter" className="rounded-full hover:bg-primary/20 p-0.5" onClick={clearSince} disabled={isFetching}>
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              )}
               <div className="flex gap-2 sm:ml-auto">
                 <Button size="sm" variant="secondary" className="h-8 text-xs font-semibold" onClick={() => applyFilters()}>Apply</Button>
                 <Button size="sm" className="h-8 text-xs font-semibold gap-1.5" onClick={() => void runFetch()} disabled={isFetching}>
