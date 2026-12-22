@@ -104,12 +104,14 @@ export async function POST(
     const [updatedCase] = await db
       .update(cases)
       .set(
+        // updated_at by hand: no trigger on this branch (see the case PATCH route)
         skipsClientReview
-          ? { approvalChecklist: normalizedChecklist }
+          ? { approvalChecklist: normalizedChecklist, updatedAt: new Date() }
           : {
               approvalChecklist: normalizedChecklist,
               status: 'submitted_to_client',
               submittedToClientAt: new Date(),
+              updatedAt: new Date(),
             }
       )
       .where(eq(cases.id, id))

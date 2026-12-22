@@ -628,8 +628,10 @@ export async function PUT(
             messageText: `[CASE REJECTED]: ${rejectionReason}`,
           }).returning()
         : [];
+      // updated_at is set here: this branch has no trigger for it, and the dashboards' Cancelled / Rejected
+      // counts, the recent-activity lists and the lab's sidebar badge read it as "when the case last changed".
       const updated = Object.keys(updateData).length > 0
-        ? await tx.update(cases).set(updateData).where(eq(cases.id, id)).returning()
+        ? await tx.update(cases).set({ ...updateData, updatedAt: new Date() }).where(eq(cases.id, id)).returning()
         : [caseRecord];
 
       if (holdImagesToInsert.length > 0) {
