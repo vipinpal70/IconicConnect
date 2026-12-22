@@ -1,5 +1,7 @@
 # Dashboard date filter: implementation plan
 
+> **Superseded in part (2026-12-22):** the KPI rule of Q1 (every card counts cases received in the period) and the hold-alert rule of Q2 are replaced by [fix-dashboard-kpi-plan.md](fix-dashboard-kpi-plan.md). Cards now show open work "right now" plus the period's results. The period filter, time zones and the other widgets described here are unchanged.
+
 **Goal:** every dashboard gets a period filter: **Today** (default), **Last Week**, **Last 15 Days**, **Last 30 Days**, **Last 90 Days**. KPI cards, charts and lists then show data for the chosen period only. This applies to every role that has a dashboard: admin, designer, QC, account manager (plus consultant on phase 2), client and client sub-user.
 
 **Branches:** `no-supabase-rewrite` (live) first, then a port to `phase2-integration` (worktree `D:/IconicConnect-phase2`). No other branch is touched.
