@@ -4,7 +4,7 @@ import { useCaseChatBadges } from "@/src/hooks/useCaseChatBadges";
 import { useLiveCases } from "@/src/hooks/useLiveCases";
 import { UpdatesAvailable } from "@/src/components/UpdatesAvailable";
 import Link from "next/link";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/src/components/ui/card";
 import { Input } from "@/src/components/ui/input";
@@ -41,6 +41,7 @@ import type {
 	PreferenceFormPayload,
 } from "@/src/lib/preference-forms";
 import { CASE_APPROVAL_CHECKLIST as QC_CHECKLIST } from "@/src/lib/case-approval";
+import { STAFF_STATUS_FILTERS, describeSince, findStatusFilter, readCaseListLink, rowMatchesSince, type CaseListSince } from "@/src/lib/case-status-groups";
 import { toast } from "sonner";
 import { AddCaseDialog } from "@/src/components/AddCaseDialog";
 import { AssignMillingCenterDialog } from "@/src/components/AssignMillingCenterDialog";
@@ -65,6 +66,7 @@ import {
 	PauseCircle,
 	Undo2,
 	Ban,
+	X,
 } from "lucide-react";
 import { downloadCSV, extractCaseTeethInfo } from "@/src/lib/export-csv";
 import { formatModelSummary, getModelDetailRows, getOrderedTeeth, hasImplantTeeth, isModelCategory } from "@/src/lib/case-hierarchy";
@@ -85,6 +87,7 @@ type CaseRecord = {
 	dueDate: string | null;
 	createdAt: string;
 	updatedAt: string;
+	deliveredTime?: string | null;
 	todayMessagesCount?: number;
 	hasUnreadChat?: boolean;
 	outputFile?: string | null;
@@ -229,9 +232,27 @@ const statusFilters = [
 	"on_hold",
 	"client_feedback",
 	"approved",
+	"ready_for_milling",
+	"milling_in_progress",
+	"milling_qc",
+	"packaging",
+	"dispatched",
 	"delivered",
 	"change_requested",
+	"cancelled",
+	"client_reject",
 ];
+
+// Group options ("group:<key>") come first: the same groups and names as the dashboard cards
+// (src/lib/case-status-groups.ts). A card link's ?status=<key> selects its group.
+const GROUP_PREFIX = "group:";
+const statusesForFilter = (value: string): string[] => {
+	if (value === "All") return [];
+	if (value.startsWith(GROUP_PREFIX)) {
+		return [...(findStatusFilter(STAFF_STATUS_FILTERS, value.slice(GROUP_PREFIX.length))?.statuses ?? [])];
+	}
+	return [value];
+};
 
 const STATUS_LABELS: Record<string, string> = {
 	scan_received: "Submitted",
@@ -244,8 +265,15 @@ const STATUS_LABELS: Record<string, string> = {
 	on_hold: "On Hold",
 	client_feedback: "Client Feedback",
 	approved: "Approved",
+	ready_for_milling: "Ready for Milling",
+	milling_in_progress: "Milling in Progress",
+	milling_qc: "Milling QC",
+	packaging: "Packaging",
+	dispatched: "Dispatched",
 	delivered: "Delivered",
 	change_requested: "Change Requested",
+	cancelled: "Cancelled",
+	client_reject: "Rejected",
 };
 
 function renderSubTypeSummary(subTypeData: Record<string, unknown> | null) {
@@ -291,9 +319,10 @@ type AppliedCaseFilters = {
 	assignedTo: string; // "", "mine", or a user id
 	from: string;
 	to: string;
+	since: CaseListSince | null; // from a dashboard card: received / approved / closed since the period start
 };
 const EMPTY_CASE_FILTERS: AppliedCaseFilters = {
-	search: "", statuses: [], serviceType: "", clientId: "", assignedTo: "", from: "", to: "",
+	search: "", statuses: [], serviceType: "", clientId: "", assignedTo: "", from: "", to: "", since: null,
 };
 
 function buildCasesQuery(f: AppliedCaseFilters, limit: number, page: number): string {
@@ -305,6 +334,10 @@ function buildCasesQuery(f: AppliedCaseFilters, limit: number, page: number): st
 	if (f.assignedTo) p.set("assignedTo", f.assignedTo);
 	if (f.from) p.set("from", f.from);
 	if (f.to) p.set("to", f.to);
+	if (f.since) {
+		p.set("since", f.since.at);
+		p.set("sinceBy", f.since.by);
+	}
 	return `/api/cases?${p.toString()}`;
 }
 
@@ -321,6 +354,9 @@ export default function AdminCasesPage() {
 	const [assignedFilter, setAssignedFilter] = useState("All");
 	const [from, setFrom] = useState("");
 	const [to, setTo] = useState("");
+	const [since, setSince] = useState<CaseListSince | null>(null);
+	// The list waits for the URL to be read, so a dashboard card link doesn't load the unfiltered list first.
+	const [linkRead, setLinkRead] = useState(false);
 	const [openCase, setOpenCase] = useState<CaseRecord | null>(null);
 	const [updatingId, setUpdatingId] = useState<string | null>(null);
 	const [assignQcCaseId, setAssignQcCaseId] = useState<string | null>(null);
@@ -356,19 +392,26 @@ export default function AdminCasesPage() {
 					fetchFilters.clientId ||
 					fetchFilters.assignedTo ||
 					fetchFilters.from ||
-					fetchFilters.to,
+					fetchFilters.to ||
+					fetchFilters.since,
 			),
 		[fetchFilters],
 	);
 
+	// The server's count is for fetchFilters; an "Apply" that narrowed the rows differently makes it the wrong
+	// number, so it is shown only while both agree.
+	const filtersInSync =
+		buildCasesQuery(appliedFilters, CASES_PAGE_SIZE, 1) === buildCasesQuery(fetchFilters, CASES_PAGE_SIZE, 1);
+
 	const snapshotFilters = (): AppliedCaseFilters => ({
 		search: search.trim(),
-		statuses: statusFilter === "All" ? [] : [statusFilter],
+		statuses: statusesForFilter(statusFilter),
 		serviceType: serviceTypeFilter === "All" ? "" : serviceTypeFilter,
 		clientId: clientFilter === "All" ? "" : clientFilter,
 		assignedTo: assignedFilter === "All" ? "" : assignedFilter,
 		from,
 		to,
+		since,
 	});
 
 	// Apply — narrow the loaded rows; no request.
@@ -393,8 +436,40 @@ export default function AdminCasesPage() {
 		setAssignedFilter("All");
 		setFrom("");
 		setTo("");
+		setSince(null);
 		runFetch(EMPTY_CASE_FILTERS);
 	};
+
+	// The dashboard card's "since" chip: dropping it re-runs the list without it.
+	const clearSince = () => {
+		setSince(null);
+		runFetch({ ...snapshotFilters(), since: null });
+	};
+
+	// A dashboard card link (?status=&since=&sinceBy=&assigned=mine) opens the list already filtered to the
+	// cases the card counts.
+	useEffect(() => {
+		// Deferred: the filters are set outside the effect body.
+		const timeoutId = window.setTimeout(() => {
+			const link = readCaseListLink(new URLSearchParams(window.location.search));
+			const linkStatus = findStatusFilter(STAFF_STATUS_FILTERS, link.status);
+			if (linkStatus || link.since || link.mine) {
+				if (linkStatus) setStatusFilter(GROUP_PREFIX + linkStatus.key);
+				if (link.since) setSince(link.since);
+				if (link.mine) setAssignedFilter("mine");
+				const next: AppliedCaseFilters = {
+					...EMPTY_CASE_FILTERS,
+					statuses: [...(linkStatus?.statuses ?? [])],
+					assignedTo: link.mine ? "mine" : "",
+					since: link.since ?? null,
+				};
+				setAppliedFilters(next);
+				setFetchFilters(next);
+			}
+			setLinkRead(true);
+		}, 0);
+		return () => window.clearTimeout(timeoutId);
+	}, []);
 
 	// Fetch Cases list — each page fetches CASES_PAGE_SIZE new rows and is
 	// appended to the ones already loaded (not replaced). refetch() (called
@@ -404,15 +479,16 @@ export default function AdminCasesPage() {
 	// doesn't grow as the user pages through more cases via "Load more".
 	const {
 		data: casesPages,
-		isLoading,
+		isLoading: queryLoading,
 		isFetching,
 		error,
 		refetch,
 		fetchNextPage,
 		hasNextPage,
 		isFetchingNextPage,
-	} = useInfiniteQuery<{ data: CaseRecord[]; hasMore: boolean }>({
+	} = useInfiniteQuery<{ data: CaseRecord[]; hasMore: boolean; total?: number }>({
 		queryKey: ["admin-cases", fetchFiltersKey],
+		enabled: linkRead,
 		queryFn: async ({ pageParam }) => {
 			const res = await fetch(
 				buildCasesQuery(fetchFilters, CASES_PAGE_SIZE, pageParam as number),
@@ -522,6 +598,10 @@ export default function AdminCasesPage() {
 
 	const hasMore = hasNextPage ?? false;
 	const isLoadingMore = isFetchingNextPage;
+	// Until the URL is read the query is off, which TanStack does not count as loading: show the skeleton, not
+	// "No cases".
+	const isLoading = queryLoading || !linkRead;
+	const matchCount = filtersActive && filtersInSync ? casesPages?.pages[0]?.total : undefined;
 
 	const handleLoadMore = () => {
 		fetchNextPage();
@@ -687,14 +767,17 @@ export default function AdminCasesPage() {
 				!f.assignedTo ||
 				!assignedId || // "mine" before currentUser loads — trust the server
 				caseItem.designerId === assignedId ||
-				caseItem.qcId === assignedId;
+				caseItem.qcId === assignedId ||
+				caseItem.accountManagerId === assignedId;
 			const createdAtDate = caseItem.createdAt
 				? new Date(caseItem.createdAt).toISOString().split("T")[0]
 				: "";
 			const matchesFrom = !f.from || createdAtDate >= f.from;
 			const matchesTo = !f.to || createdAtDate <= f.to;
+			const matchesSince = rowMatchesSince(caseItem, f.since);
 
 			return (
+				matchesSince &&
 				matchesSearch &&
 				matchesStatus &&
 				matchesServiceType &&
@@ -983,6 +1066,11 @@ export default function AdminCasesPage() {
 						<p className="text-xs text-muted-foreground">
 							Triage incoming cases, allocate to designers and route through QC
 						</p>
+						{matchCount !== undefined && (
+							<p className="text-xs text-muted-foreground">
+								{matchCount} match · {filtered.length} shown{hasMore ? " · more available" : ""}
+							</p>
+						)}
 					</div>
 					<div className="flex items-center gap-2">
 						{dl.selectMode ? (
@@ -1179,17 +1267,41 @@ export default function AdminCasesPage() {
 								<SelectValue placeholder="All statuses" />
 							</SelectTrigger>
 							<SelectContent className="bg-primary border-primary/50 text-white">
-								{statusFilters.map((status) => (
-									<SelectItem
-										key={status}
-										value={status}
-										className="bg-primary text-white focus:bg-emerald-600 focus:text-white cursor-pointer text-xs"
-									>
-										{status === "All"
-											? "All Statuses"
-											: STATUS_LABELS[status] || status}
-									</SelectItem>
-								))}
+								<SelectItem
+									value="All"
+									className="bg-primary text-white focus:bg-emerald-600 focus:text-white cursor-pointer text-xs"
+								>
+									All Statuses
+								</SelectItem>
+								<SelectGroup>
+									<SelectLabel className="text-white/60 text-[9px] uppercase tracking-wider px-2 py-1">
+										Stages (as on the dashboard)
+									</SelectLabel>
+									{STAFF_STATUS_FILTERS.map((o) => (
+										<SelectItem
+											key={o.key}
+											value={GROUP_PREFIX + o.key}
+											className="bg-primary text-white focus:bg-emerald-600 focus:text-white cursor-pointer text-xs"
+										>
+											{o.label}
+										</SelectItem>
+									))}
+								</SelectGroup>
+								<SelectSeparator className="bg-white/20" />
+								<SelectGroup>
+									<SelectLabel className="text-white/60 text-[9px] uppercase tracking-wider px-2 py-1">
+										Single status
+									</SelectLabel>
+									{statusFilters.filter((status) => status !== "All").map((status) => (
+										<SelectItem
+											key={status}
+											value={status}
+											className="bg-primary text-white focus:bg-emerald-600 focus:text-white cursor-pointer text-xs"
+										>
+											{STATUS_LABELS[status] || status}
+										</SelectItem>
+									))}
+								</SelectGroup>
 							</SelectContent>
 						</Select>
 						<Select value={serviceTypeFilter} onValueChange={setServiceTypeFilter}>
@@ -1231,6 +1343,14 @@ export default function AdminCasesPage() {
 								className="w-full sm:w-36 h-8 text-xs"
 								title="End date"
 							/>
+							{since && (
+								<span className="inline-flex items-center gap-1 h-7 rounded-full bg-primary/10 text-primary px-2.5 text-[11px] font-medium">
+									{describeSince(since)}
+									<button type="button" aria-label="Remove this date filter" className="rounded-full hover:bg-primary/20 p-0.5" onClick={clearSince} disabled={isFetching}>
+										<X className="h-3 w-3" />
+									</button>
+								</span>
+							)}
 							<div className="flex gap-2 sm:ml-auto">
 								<Button
 									size="sm"

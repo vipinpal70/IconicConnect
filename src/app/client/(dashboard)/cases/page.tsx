@@ -11,13 +11,13 @@ import { Input } from "@/src/components/ui/input";
 import { StatusBadge } from "@/src/components/StatusBadge";
 import { ToothChart } from "@/src/components/ToothChart";
 import { ThreeShapeImport } from "@/src/components/ThreeShapeImport/ThreeShapeImport";
-import { type CaseStatus } from "@/src/data/demoData";
 import { BulkDownloadDialog } from "@/src/components/bulk-download/BulkDownloadDialog";
 import { useBulkSelection } from "@/src/components/bulk-download/useBulkSelection";
 import { Plus, Search, Download, Upload, X, FileArchive, RefreshCw, MessageSquare, Loader2, PauseCircle, Factory, Ban } from "lucide-react";
 import { downloadCSV, extractCaseTeethInfo } from "@/src/lib/export-csv";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { LAB_STATUS_FILTERS, describeSince, findStatusFilter, readCaseListLink, rowMatchesSince, type CaseListSince } from "@/src/lib/case-status-groups";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/src/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/src/components/ui/tabs";
 import { Label } from "@/src/components/ui/label";
@@ -117,22 +117,8 @@ const validateTeethLibraryFile = (file: File): { isValid: boolean; error?: strin
   return { isValid: true };
 };
 
-const statusFilters: (CaseStatus | "All")[] = [
-  "All", "Submitted", "In Validation", "In Design", "Internal QC",
-  "Pending Client Approval", "Feedback", "On Hold", "Completed", "Cancelled",
-];
-
-const STATUS_FILTER_MAP: Record<string, string[]> = {
-  "Submitted": ["scan_received"],
-  "In Validation": ["scan_verified", "scan_not_verified"],
-  "In Design": ["allocated_to_designer", "in_progress"],
-  "Internal QC": ["internal_qc"],
-  "Pending Client Approval": ["submitted_to_client", "change_requested"],
-  "Feedback": ["client_feedback"],
-  "On Hold": ["on_hold"],
-  "Completed": ["approved", "delivered"],
-  "Cancelled": ["cancelled"],
-};
+// Status buttons: "In Progress" (the dashboard card), then one per status group, the same groups as the
+// dashboard cards (src/lib/case-status-groups.ts). The button value is also the ?status= of a card link.
 
 // Cases load 100 per page, newest first; "Load more" keeps appending pages with no overall cap.
 const CASES_PAGE_SIZE = 100;
@@ -140,8 +126,9 @@ const CASES_PAGE_SIZE = 100;
 // Snapshot of the filter bar that was last sent to the server. The inputs only
 // update local state; "Fetch" copies them here and re-queries /api/cases so the
 // result spans every case, not just the page already loaded.
-type AppliedCaseFilters = { search: string; statuses: string[]; category: string; from: string; to: string };
-const EMPTY_CASE_FILTERS: AppliedCaseFilters = { search: "", statuses: [], category: "", from: "", to: "" };
+// `since`: from a dashboard card — received / approved / closed since the period start.
+type AppliedCaseFilters = { search: string; statuses: string[]; category: string; from: string; to: string; since: CaseListSince | null };
+const EMPTY_CASE_FILTERS: AppliedCaseFilters = { search: "", statuses: [], category: "", from: "", to: "", since: null };
 
 function buildCasesQuery(f: AppliedCaseFilters, limit: number, page = 1): string {
   const p = new URLSearchParams({ limit: String(limit), page: String(page) });
@@ -150,6 +137,10 @@ function buildCasesQuery(f: AppliedCaseFilters, limit: number, page = 1): string
   if (f.category) p.set("category", f.category);
   if (f.from) p.set("from", f.from);
   if (f.to) p.set("to", f.to);
+  if (f.since) {
+    p.set("since", f.since.at);
+    p.set("sinceBy", f.since.by);
+  }
   return `/api/cases?${p.toString()}`;
 }
 
@@ -206,13 +197,17 @@ const Missing = ({ show, children }: { show: boolean; children: React.ReactNode 
 export default function CasesPage() {
   const router = useRouter();
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<CaseStatus | "All">("All");
+  const [statusFilter, setStatusFilter] = useState<string>("All");
   const [typeFilter, setTypeFilter] = useState<string | "All">("All");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [since, setSince] = useState<CaseListSince | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
 
   const [cases, setCases] = useState<any[]>([]);
+  // How many cases match in all (first page of a filtered load), with the query it was counted for: "Apply"
+  // narrows the loaded rows without a request, and the count is shown only while it still describes them.
+  const [total, setTotal] = useState<{ n: number; query: string } | null>(null);
   // Bulk download of design outputs — only cases in client review / approved qualify.
   const bulk = useBulkSelection();
   const [bulkDialogOpen, setBulkDialogOpen] = useState(false);
@@ -244,18 +239,23 @@ export default function CasesPage() {
   const fetchPageJson = async (page: number) => {
     const res = await fetch(buildCasesQuery(appliedRef.current, CASES_PAGE_SIZE, page));
     if (!res.ok) throw new Error("Failed to load cases");
-    return res.json() as Promise<{ data?: any[]; hasMore?: boolean }>;
+    return res.json() as Promise<{ data?: any[]; hasMore?: boolean; total?: number }>;
   };
 
   // (Re)load everything loaded so far — pages 1..N fetched in parallel, 100 rows each. Used for the
   // initial load, after a filter change and after a mutation, so already-loaded rows stay fresh.
+  const countOf = (json: { total?: number } | undefined, query: string) =>
+    json?.total === undefined ? null : { n: json.total, query };
+
   const fetchCases = async (showLoading = true) => {
     if (showLoading) setIsLoading(true);
     try {
       const pages = Math.max(loadedPagesRef.current, 1);
+      const query = buildCasesQuery(appliedRef.current, CASES_PAGE_SIZE, 1);
       const results = await Promise.all(Array.from({ length: pages }, (_, i) => fetchPageJson(i + 1)));
       setCases(dedupeById(results.flatMap((r) => (Array.isArray(r.data) ? r.data : []))));
       setHasMore(results[results.length - 1]?.hasMore ?? false);
+      setTotal(countOf(results[0], query));
     } catch (err) {
       console.error("Error fetching cases:", err);
       toast.error("Failed to fetch cases");
@@ -268,9 +268,11 @@ export default function CasesPage() {
   // cases, leaving pages loaded via "Load more" as they are, so its cost stays constant.
   const refreshFirstPage = async () => {
     try {
+      const query = buildCasesQuery(appliedRef.current, CASES_PAGE_SIZE, 1);
       const json = await fetchPageJson(1);
       const fresh: any[] = Array.isArray(json.data) ? json.data : [];
       const freshById = new Map(fresh.map((r) => [r.id, r]));
+      if (json.total !== undefined) setTotal(countOf(json, query));
       setCases((prev) => {
         const prevIds = new Set(prev.map((c) => c.id));
         return [...fresh.filter((r) => !prevIds.has(r.id)), ...prev.map((c) => freshById.get(c.id) ?? c)];
@@ -282,10 +284,11 @@ export default function CasesPage() {
 
   const snapshotFilters = (): AppliedCaseFilters => ({
     search: search.trim(),
-    statuses: statusFilter === "All" ? [] : (STATUS_FILTER_MAP[statusFilter] ?? []),
+    statuses: [...(findStatusFilter(LAB_STATUS_FILTERS, statusFilter)?.statuses ?? [])],
     category: typeFilter === "All" ? "" : typeFilter,
     from,
     to,
+    since,
   });
 
   // Apply — narrow the cases already loaded in the browser. No network call.
@@ -317,7 +320,14 @@ export default function CasesPage() {
     setStatusFilter("All");
     setFrom("");
     setTo("");
+    setSince(null);
     void runFetch(EMPTY_CASE_FILTERS);
+  };
+
+  // The dashboard card's "since" chip: dropping it re-runs the list without it.
+  const clearSince = () => {
+    setSince(null);
+    void runFetch({ ...snapshotFilters(), since: null });
   };
 
   const openHoldDialog = (caseId: string) => {
@@ -418,18 +428,34 @@ export default function CasesPage() {
       if (loadedPagesRef.current !== pages || buildCasesQuery(appliedRef.current, CASES_PAGE_SIZE, 1) !== url) return;
       setCases(dedupeById(results.flatMap((r) => (Array.isArray(r.data) ? r.data : []))));
       setHasMore(results[results.length - 1]?.hasMore ?? false);
+      setTotal(countOf(results[0], url));
     } catch (err) {
       console.error("Error refreshing cases:", err);
     }
   };
 
-  // Initial load (top CASES_PAGE_SIZE, no filters); live updates keep it fresh from there.
+  // Initial load (top CASES_PAGE_SIZE); live updates keep it fresh from there. A dashboard card link
+  // (?status=&since=&sinceBy=) opens the list already filtered to the cases the card counts.
   useEffect(() => {
     loadedPagesRef.current = 1;
-    const timeoutId = window.setTimeout(() => { void fetchCases(); }, 0);
+    // Deferred, like the first load: the card link's filters are set outside the effect body.
+    const timeoutId = window.setTimeout(() => {
+      const link = readCaseListLink(new URLSearchParams(window.location.search));
+      const linkStatus = findStatusFilter(LAB_STATUS_FILTERS, link.status);
+      if (linkStatus || link.since) {
+        if (linkStatus) setStatusFilter(linkStatus.key);
+        if (link.since) setSince(link.since);
+        const next: AppliedCaseFilters = { ...EMPTY_CASE_FILTERS, statuses: [...(linkStatus?.statuses ?? [])], since: link.since ?? null };
+        appliedRef.current = next;
+        setAppliedFilters(next);
+      }
+      void fetchCases();
+    }, 0);
     return () => window.clearTimeout(timeoutId);
   }, []);
-  const filtersApplied = buildCasesQuery(appliedFilters, CASES_PAGE_SIZE, 1) !== buildCasesQuery(EMPTY_CASE_FILTERS, CASES_PAGE_SIZE, 1);
+  const appliedQuery = buildCasesQuery(appliedFilters, CASES_PAGE_SIZE, 1);
+  const filtersApplied = appliedQuery !== buildCasesQuery(EMPTY_CASE_FILTERS, CASES_PAGE_SIZE, 1);
+  const matchCount = filtersApplied && total?.query === appliedQuery ? total.n : null;
   const { updatesAvailable, clearUpdates } = useLiveCases<any>({
     rows: cases,
     url: () => buildCasesQuery(appliedRef.current, CASES_PAGE_SIZE, 1),
@@ -833,7 +859,8 @@ export default function CasesPage() {
       const createdAtDate = c.createdAt ? new Date(c.createdAt).toISOString().split('T')[0] : "";
       const matchesFrom = !f.from || createdAtDate >= f.from;
       const matchesTo = !f.to || createdAtDate <= f.to;
-      return matchesSearch && matchesStatus && matchesType && matchesFrom && matchesTo;
+      const matchesSince = rowMatchesSince(c, f.since);
+      return matchesSearch && matchesStatus && matchesType && matchesFrom && matchesTo && matchesSince;
     });
   }, [cases, appliedFilters]);
 
@@ -1059,7 +1086,9 @@ export default function CasesPage() {
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div>
             <h1 className="text-xl font-semibold text-foreground">Cases</h1>
-            <p className="text-xs text-muted-foreground mt-0.5">{filtered.length} shown{hasMore ? " · more available" : ""}</p>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {matchCount !== null ? `${matchCount} match · ` : ""}{filtered.length} shown{hasMore ? " · more available" : ""}
+            </p>
           </div>
           <div className="flex gap-2">
             <Button
@@ -2103,9 +2132,9 @@ export default function CasesPage() {
               </Select>
             </div>
             <div className="flex gap-1 flex-wrap">
-              {statusFilters.map((s) => (
-                <Button key={s} variant={statusFilter === s ? "default" : "outline"} size="sm" className="h-7 text-[10px] px-2" onClick={() => setStatusFilter(s)}>
-                  {s}
+              {[{ key: "All", label: "All" }, ...LAB_STATUS_FILTERS].map((o) => (
+                <Button key={o.key} variant={statusFilter === o.key ? "default" : "outline"} size="sm" className="h-7 text-[10px] px-2" onClick={() => setStatusFilter(o.key)}>
+                  {o.label}
                 </Button>
               ))}
             </div>
@@ -2114,6 +2143,14 @@ export default function CasesPage() {
               <span className="text-[11px] font-medium text-muted-foreground">Date range</span>
               <Input type="date" aria-label="From date" value={from} onChange={(e) => setFrom(e.target.value)} className="w-full sm:w-36 h-8 text-xs" />
               <Input type="date" aria-label="To date" value={to} onChange={(e) => setTo(e.target.value)} className="w-full sm:w-36 h-8 text-xs" />
+              {since && (
+                <span className="inline-flex items-center gap-1 h-7 rounded-full bg-primary/10 text-primary px-2.5 text-[11px] font-medium">
+                  {describeSince(since)}
+                  <button type="button" aria-label="Remove this date filter" className="rounded-full hover:bg-primary/20 p-0.5" onClick={clearSince} disabled={isFetching}>
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              )}
               <div className="flex gap-2 sm:ml-auto">
                 <Button size="sm" variant="secondary" className="h-8 text-xs" onClick={() => applyFilters()}>
                   Apply

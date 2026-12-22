@@ -8,6 +8,8 @@ import { profiles, subUsers } from '@/src/db/schema/profile';
 import { createClient } from '@/src/lib/supabase/server';
 import { eq, and, or, inArray, ilike, gte, lte, sql, asc, desc, type SQL } from 'drizzle-orm';
 import { isValidRoleForType } from '@/src/lib/auth/role';
+import { isPeriodDateField, parseIsoInstant } from '@/src/lib/case-status-groups';
+import { caseCompletedAt } from '@/src/lib/dashboard-kpis';
 import { getCasePrefix, formatCaseNumber } from '@/src/lib/case-utils';
 import { logActivity } from '@/src/lib/activity-log';
 import { notifyCaseSubmitted } from '@/src/lib/notifications/notification-dispatcher';
@@ -551,8 +553,10 @@ export async function GET(req: NextRequest) {
     //   serviceType — design_only | design_milling | milling_only
     //   category    — exact case category
     //   clientId    — exact owning client (admin only; others are auto-scoped)
-    //   assignedTo  — "me"/"mine" or a user id; matches designer OR qc
+    //   assignedTo  — "me"/"mine" or a user id; matches designer, qc OR account manager
     //   from / to   — inclusive createdAt date range (YYYY-MM-DD, UTC)
+    //   since       — ISO instant from a dashboard card: the case's `sinceBy` date (created | completed |
+    //                 updated, default created) is at or after it (fix-dashboard-kpi-plan.md §7.3)
     const searchTerm = (searchParams.get('search') || '').trim().slice(0, 100);
     const hasSearch = searchTerm.length > 0;
 
@@ -584,9 +588,20 @@ export async function GET(req: NextRequest) {
     const fromDate = parseBoundary(searchParams.get('from'), false);
     const toDate = parseBoundary(searchParams.get('to'), true);
 
+    const sinceDate = parseIsoInstant(searchParams.get('since'));
+    const sinceByParam = searchParams.get('sinceBy');
+    const sinceBy = isPeriodDateField(sinceByParam) ? sinceByParam : 'created';
+    // "completed" is the dashboard's Delivered rule: approval time, or delivery for a milled case. The bound is
+    // encoded like a column comparison, so it reaches Postgres as the same UTC wall-clock text.
+    const sinceCondition = !sinceDate
+      ? undefined
+      : sinceBy === 'completed'
+        ? sql`${caseCompletedAt} >= ${sql.param(sinceDate, cases.updatedAt)}`
+        : gte(sinceBy === 'updated' ? cases.updatedAt : cases.createdAt, sinceDate);
+
     const hasFilters =
       hasSearch || statuses.length > 0 || !!serviceType || !!categoryParam ||
-      !!clientIdParam || !!assignedUserId || !!fromDate || !!toDate;
+      !!clientIdParam || !!assignedUserId || !!fromDate || !!toDate || !!sinceDate;
 
     // Cache key (role + page + resolved limit)
     const casesCacheKey = isAdmin
@@ -655,10 +670,11 @@ export async function GET(req: NextRequest) {
       categoryParam ? eq(cases.category, categoryParam) : undefined,
       clientIdParam ? eq(cases.clientId, clientIdParam) : undefined,
       assignedUserId
-        ? or(eq(cases.designerId, assignedUserId), eq(cases.qcId, assignedUserId))
+        ? or(eq(cases.designerId, assignedUserId), eq(cases.qcId, assignedUserId), eq(cases.accountManagerId, assignedUserId))
         : undefined,
       fromDate ? gte(cases.createdAt, fromDate) : undefined,
       toDate ? lte(cases.createdAt, toDate) : undefined,
+      sinceCondition,
     ];
     const matchesFilters = and(...filterParts);
     // With `ids`, a row is returned whether or not it matches the filters; `matching` lists those that do.
@@ -677,29 +693,32 @@ export async function GET(req: NextRequest) {
     // Fetch one extra row to determine whether another page exists
     const fetchLimit = limit + 1;
 
-    let results;
-
+    // Which cases this user may list: staff all, a lab (client or sub-user) its own.
+    let roleScope: SQL | undefined;
     if (isAdmin) {
-      results = await db.select(selection).from(cases)
-        .where(filterCondition)
-        .orderBy(asc(statusPriorityOrder), desc(cases.createdAt), desc(cases.id))
-        .limit(fetchLimit)
-        .offset(offset);
+      roleScope = undefined;
     } else if (profile.role === 'client') {
-      results = await db.select(selection).from(cases)
-        .where(and(eq(cases.clientId, profile.id), filterCondition))
-        .orderBy(asc(statusPriorityOrder), desc(cases.createdAt), desc(cases.id))
-        .limit(fetchLimit)
-        .offset(offset);
+      roleScope = eq(cases.clientId, profile.id);
     } else if (profile.role === 'subuser') {
-      results = await db.select(selection).from(cases)
-        .where(and(eq(cases.clientId, cacheClientId), filterCondition))
-        .orderBy(asc(statusPriorityOrder), desc(cases.createdAt), desc(cases.id))
-        .limit(fetchLimit)
-        .offset(offset);
+      roleScope = eq(cases.clientId, cacheClientId);
     } else {
       return NextResponse.json({ error: 'Unauthorized role' }, { status: 403 });
     }
+
+    // A filtered first page also says how many cases match in all, so the list can show the same number as
+    // the dashboard card that opened it (more than one page may match).
+    const [results0, totalRows] = await Promise.all([
+      db.select(selection).from(cases)
+        .where(and(roleScope, filterCondition))
+        .orderBy(asc(statusPriorityOrder), desc(cases.createdAt), desc(cases.id))
+        .limit(fetchLimit)
+        .offset(offset),
+      hasFilters && !ids && page === 1
+        ? db.select({ n: sql<number>`count(*)::int` }).from(cases).where(and(roleScope, matchesFilters))
+        : Promise.resolve(null),
+    ]);
+    let results = results0;
+    const total = totalRows ? Number(totalRows[0]?.n ?? 0) : undefined;
 
     const tList = performance.now();
 
@@ -775,7 +794,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ data: mappedResults, hasMore: false, matching });
     }
 
-    const payload = { data: mappedResults, hasMore }
+    const payload = total === undefined ? { data: mappedResults, hasMore } : { data: mappedResults, hasMore, total }
     if (!hasFilters) await setCachedData(casesCacheKey, payload, CASES_LIST_TTL)
     const tEnd = performance.now();
     const timing = `profile;dur=${Math.round(tProfile - t0)}, list;dur=${Math.round(tList - tProfile)}, enrich;dur=${Math.round(tEnd - tList)}, total;dur=${Math.round(tEnd - t0)}`;
