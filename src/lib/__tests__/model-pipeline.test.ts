@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
+import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { zipSync } from 'fflate'
 import { parse as parseDcm } from '3shape-dcm'
 import { classifyArchiveEntry, selectEntries } from '@/src/components/viewer3d/scan-archive'
@@ -13,7 +16,8 @@ import {
 } from '@/src/components/viewer3d/model-pipeline'
 import { fileNameFromUrl, isPreviewable3DFile } from '@/src/components/viewer3d/preview-sources'
 
-const SAMPLES = path.resolve(__dirname, '../../../node_modules/3shape-dcm/samples')
+const DCM_PACKAGE = path.resolve(__dirname, '../../../node_modules/3shape-dcm')
+const SAMPLES = path.join(DCM_PACKAGE, 'samples')
 const SAMPLE_DCM = readFileSync(path.join(SAMPLES, 'example_ca.dcm'))
 
 /** ASCII STL tetrahedron: 4 faces × 3 corners = 12 unshared vertices, 4 after welding. */
@@ -44,18 +48,55 @@ async function drain(events: ModelEvent[], until: (events: ModelEvent[]) => bool
 
 afterEach(() => vi.unstubAllGlobals())
 
+// Captured from the unpatched upstream 1.0.0 parser: the linear-time decoder must produce the exact
+// same triangles, in the same order. example_ce.dcm grows the decoder's edge list past 1,024 nodes.
+const UPSTREAM_TRIANGLES: Array<[file: string, triangles: number, digest: string]> = [
+  ['example_ca.dcm', 15510, '2a2a01f901269e34'],
+  ['example_ce.dcm', 118178, '25b7393cb1f12c95'],
+]
+
+function triangleDigest(indices: Uint32Array): string {
+  return createHash('sha256').update(Buffer.from(indices.buffer, indices.byteOffset, indices.byteLength)).digest('hex').slice(0, 16)
+}
+
 describe('patched 3shape-dcm decoder (patches/3shape-dcm+1.0.0.patch)', () => {
-  // Captured from the unpatched upstream 1.0.0 parser: the linear-time decoder must produce the
-  // exact same triangles, in the same order.
-  it.each([
-    ['example_ca.dcm', 15510, '2a2a01f901269e34'],
-    ['example_ce.dcm', 118178, '25b7393cb1f12c95'],
-  ])('decodes %s identically to upstream', (file, triangles, digest) => {
+  it.each(UPSTREAM_TRIANGLES)('decodes %s identically to upstream', (file, triangles, digest) => {
     const { indices } = parseDcm(new Uint8Array(readFileSync(path.join(SAMPLES, file))))
     expect(indices.length / 3).toBe(triangles)
-    const hash = createHash('sha256').update(Buffer.from(indices.buffer, indices.byteOffset, indices.byteLength)).digest('hex')
-    expect(hash.slice(0, 16)).toBe(digest)
+    expect(triangleDigest(indices)).toBe(digest)
   })
+
+  // Production builds minify the model worker with SWC. Its compress step once turned the patch's
+  // `insertAfter(cur, allocNode(v, e))` into `nextNode[allocNode(v, e)] = …`, which picks the array
+  // before allocNode() grows it: the link was written into the discarded array and large scans came
+  // out scrambled with no error, while dev and the test above (unminified) looked fine.
+  // See fix-3d-preview-implementation-plan.md. `next/dist/build/swc` is Next's internal binding, the
+  // same minifier `next build` uses; if an upgrade moves it, point this test at the new location.
+  it('decodes the samples identically after production minification (SWC)', async () => {
+    const swc = createRequire(import.meta.url)('next/dist/build/swc/index.js') as {
+      loadBindings(): Promise<unknown>
+      minify(source: string, options: object): Promise<{ code: string }>
+    }
+    await swc.loadBindings()
+    const dir = mkdtempSync(path.join(os.tmpdir(), '3shape-dcm-minified-'))
+    try {
+      for (const file of ['parser.mjs', 'crypto.mjs']) {
+        const source = readFileSync(path.join(DCM_PACKAGE, file), 'utf8')
+        const { code } = await swc.minify(source, { compress: true, mangle: true, module: true })
+        writeFileSync(path.join(dir, file), code)
+      }
+      const minified = (await import(/* @vite-ignore */ pathToFileURL(path.join(dir, 'parser.mjs')).href)) as {
+        parse: typeof parseDcm
+      }
+      for (const [file, triangles, digest] of UPSTREAM_TRIANGLES) {
+        const { indices } = minified.parse(new Uint8Array(readFileSync(path.join(SAMPLES, file))))
+        expect(indices.length / 3, file).toBe(triangles)
+        expect(triangleDigest(indices), file).toBe(digest)
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
 })
 
 describe('archive entry classification', () => {
