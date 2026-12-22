@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import type { SQL } from 'drizzle-orm'
 import { eq } from 'drizzle-orm'
 import { db } from '@/src/db'
 import { profiles } from '@/src/db/schema/profile'
@@ -7,19 +8,30 @@ import { getRequestUser } from '@/src/lib/auth/request-user'
 import { isValidRoleForType } from '@/src/lib/auth/role'
 import { getCachedData, setCachedData } from '@/src/lib/redis-cache'
 import { parseDashboardRange, periodCacheSuffix, type DashboardPeriod } from '@/src/lib/dashboard-range'
+import { assignedToUser } from '@/src/lib/dashboard-kpis'
 
 const OPS_DASHBOARD_TTL = 60
 
+/** ?scope=mine|all — "My cases" (designer, QC or account manager on the case) or every case (Q4). */
+export type OpsDashboardScope = 'mine' | 'all'
+
+export interface OpsSectionContext {
+  period: DashboardPeriod
+  scope: OpsDashboardScope
+  /** WHERE for the chosen scope; undefined for 'all'. */
+  scopeCondition: SQL | undefined
+}
+
 /**
  * Shared shell for the per-section ops/admin-portal dashboard routes (/api/cases/dashboard/*): auth +
- * role gate + the ?range=&tz= period + short Redis cache. The data is the same for every admin-portal role
- * (they all see all cases), so one cache key per section and period is safe; it is cleared by
- * invalidateCasesCache().
+ * role gate + the ?range=&tz= period + the ?scope= + short Redis cache. 'all' is the same for every
+ * admin-portal role, so it shares one key per section and period; 'mine' is keyed per user. Both keys
+ * start with dashboard:ops: so invalidateCasesCache() clears them.
  */
 export async function opsDashboardSection<T>(
   req: NextRequest,
   section: string,
-  compute: (period: DashboardPeriod) => Promise<T>,
+  compute: (ctx: OpsSectionContext) => Promise<T>,
 ) {
   try {
     const user = await getRequestUser(await createClient())
@@ -31,14 +43,27 @@ export async function opsDashboardSection<T>(
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
-    const period = parseDashboardRange(req.nextUrl.searchParams)
+    const sp = req.nextUrl.searchParams
+    const period = parseDashboardRange(sp)
     if (!period) return NextResponse.json({ error: 'Invalid range' }, { status: 400 })
 
-    const key = `dashboard:ops:${section}:${periodCacheSuffix(period)}`
+    const rawScope = sp.get('scope')
+    if (rawScope !== null && rawScope !== 'mine' && rawScope !== 'all') {
+      return NextResponse.json({ error: 'Invalid scope' }, { status: 400 })
+    }
+    const scope: OpsDashboardScope = rawScope === 'mine' ? 'mine' : 'all'
+
+    // v2: sections take a scope and the KPI response has the now/period shape (fix-dashboard-kpi-plan.md).
+    const scopeKey = scope === 'mine' ? `mine:${user.id}` : 'all'
+    const key = `dashboard:ops:v2:${section}:${scopeKey}:${periodCacheSuffix(period)}`
     const cached = await getCachedData<T>(key)
     if (cached) return NextResponse.json(cached)
 
-    const payload = await compute(period)
+    const payload = await compute({
+      period,
+      scope,
+      scopeCondition: scope === 'mine' ? assignedToUser(user.id) : undefined,
+    })
     await setCachedData(key, payload, OPS_DASHBOARD_TTL)
     return NextResponse.json(payload)
   } catch (error) {
