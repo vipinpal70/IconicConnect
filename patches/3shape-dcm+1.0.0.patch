@@ -1,8 +1,8 @@
 diff --git a/node_modules/3shape-dcm/parser.mjs b/node_modules/3shape-dcm/parser.mjs
-index d4a5d66..6dee5a1 100644
+index d4a5d66..75d6a86 100644
 --- a/node_modules/3shape-dcm/parser.mjs
 +++ b/node_modules/3shape-dcm/parser.mjs
-@@ -260,17 +260,70 @@ class ByteReader {
+@@ -260,17 +260,76 @@ class ByteReader {
   * @returns {{indices: Uint32Array, opCounts: Object}}
   */
  function decodeFacets(data, vertexCount, indexBits) {
@@ -17,47 +17,53 @@ index d4a5d66..6dee5a1 100644
 -  let edgeStart = [];
 -  let edgeEnd = [];
 -  let cur = 0;
-+  // Each instruction byte emits at most one triangle, so this rarely needs to grow
-+  let faces = new Uint32Array(data.length * 3 + 3);
++  // Each instruction byte emits at most one triangle, so this never needs to grow
++  const faces = new Uint32Array(data.length * 3 + 3);
 +  let faceCount = 0;
 +  const pushFace = (a, b, c) => {
 +    if (faceCount + 3 > faces.length) {
-+      const grown = new Uint32Array(faces.length * 2);
-+      grown.set(faces);
-+      faces = grown;
++      throw new HPSError('Facet stream produced more triangles than instructions', 'PARSE_ERROR');
 +    }
 +    faces[faceCount++] = a;
 +    faces[faceCount++] = b;
 +    faces[faceCount++] = c;
 +  };
 +
-+  // Edge nodes: start vertex, end vertex, next node, previous node
++  // Edge nodes: start vertex, end vertex, next node, previous node.
++  //
++  // The node arrays are replaced ONLY in growNodes(), which runs as its own statement at the top of
++  // the instruction loop, never inside allocNode(). Production minifiers (SWC in `next build`) inline
++  // allocNode() into expressions such as `nextNode[allocNode(v, e)] = …`, which pick the array before
++  // the call runs: when the call replaced the array, that write landed in the discarded copy and the
++  // rest of the mesh came out scrambled, with no error.
 +  let capacity = 1024;
 +  let edgeStart = new Int32Array(capacity);
 +  let edgeEnd = new Int32Array(capacity);
 +  let nextNode = new Int32Array(capacity);
 +  let prevNode = new Int32Array(capacity);
-+  let freeNodes = [];
++  const freeNodes = [];
 +  let nodeTop = 0;
 +  let edgeCount = 0;
 +  let cur = -1;
    let vertexPtr = 0;
    const opCounts = {};
  
++  const growNodes = () => {
++    capacity *= 2;
++    const grow = (a) => {
++      const b = new Int32Array(capacity);
++      b.set(a);
++      return b;
++    };
++    edgeStart = grow(edgeStart);
++    edgeEnd = grow(edgeEnd);
++    nextNode = grow(nextNode);
++    prevNode = grow(prevNode);
++  };
 +  const allocNode = (s, e) => {
 +    const id = freeNodes.length > 0 ? freeNodes.pop() : nodeTop++;
-+    if (id >= capacity) {
-+      capacity *= 2;
-+      const grow = (a) => {
-+        const b = new Int32Array(capacity);
-+        b.set(a);
-+        return b;
-+      };
-+      edgeStart = grow(edgeStart);
-+      edgeEnd = grow(edgeEnd);
-+      nextNode = grow(nextNode);
-+      prevNode = grow(prevNode);
-+    }
++    // Unreachable: the instruction loop keeps a free slot (see growNodes)
++    if (id >= capacity) throw new HPSError('Edge list outgrew its buffer', 'PARSE_ERROR');
 +    edgeStart[id] = s;
 +    edgeEnd[id] = e;
 +    return id;
@@ -79,7 +85,7 @@ index d4a5d66..6dee5a1 100644
    const bounds = (v) => {
      if (v < 0 || v >= vertexCount) {
        throw new HPSError(`Vertex index ${v} out of bounds (0..${vertexCount - 1})`, 'PARSE_ERROR');
-@@ -283,86 +336,80 @@ function decodeFacets(data, vertexCount, indexBits) {
+@@ -283,90 +342,87 @@ function decodeFacets(data, vertexCount, indexBits) {
    };
  
    const restartFace = (v0, v1, v2) => {
@@ -88,7 +94,7 @@ index d4a5d66..6dee5a1 100644
 -    edgeEnd = [v1, v2, v0];
 -    cur = 0;
 +    pushFace(v0, v1, v2);
-+    freeNodes = [];
++    freeNodes.length = 0;
 +    nodeTop = 0;
 +    const a = allocNode(v0, v1);
 +    const b = allocNode(v1, v2);
@@ -215,7 +221,14 @@ index d4a5d66..6dee5a1 100644
      }
    };
  
-@@ -432,7 +479,7 @@ function decodeFacets(data, vertexCount, indexBits) {
+   while (!reader.eof) {
++    // An instruction allocates at most one new node (a restart starts over with 3), so one free
++    // slot is enough. Growing here, between instructions, keeps array replacement out of allocNode.
++    if (nodeTop >= capacity) growNodes();
+     const byte = reader.u8();
+     if (byte >> 4 !== 0) {
+       throw new HPSError(
+@@ -432,7 +488,7 @@ function decodeFacets(data, vertexCount, indexBits) {
      }
    }
  
