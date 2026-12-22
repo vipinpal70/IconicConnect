@@ -2,7 +2,7 @@
 
 **Branches:** `no-supabase-rewrite` (live) and `phase2-integration`. The patch and the test file are identical on both.
 
-**Status:** **implemented and verified** on `no-supabase-rewrite`, then ported to `phase2-integration` (see §12). **Not pushed and not deployed yet.**
+**Status:** **fixed and live.** Implemented and verified on `no-supabase-rewrite` (`3585c8d`), ported to `phase2-integration` (`9b74fc3`), both pushed, deployed to the live server, and confirmed working on live by the user on 2026-12-22 (see §8.1 and §12).
 
 **Date:** 2026-12-22
 
@@ -277,7 +277,7 @@ There are no changes to:
 | 6. Speed | Minified, all 5 scans of case 35831: old 141 ms, fixed 141 ms (median of 5 runs). No change |
 | 7. Project checks | `vitest run`: 248 passed, 129 skipped (the skipped tests are database integration tests, which need the test database and were not run). `tsc --noEmit`: clean. `eslint` on the changed test: clean. `npm run build`: succeeds, and the built chunk `3u2sh-dbko0bt.js` contains the fixed reader |
 | 8. Wider check | Whole model pipeline (unzip, decode, weld, normals, drawing BVH, display LOD), SWC-minified vs plain, on 8 archives: the 7 in `D:\case files` (3Shape DCM, iTero STL, Medit PLY with colours, STL model bases) plus case 35831. **All 35 meshes are bit-identical**: points, triangles, normals, colours, BVH and the 1 simplified display copy. Nothing else in the model worker is changed by the minifier |
-| 9. After deploy | Pending: needs the live deploy |
+| 9. After deploy | Done on 2026-12-22: the user deployed `no-supabase-rewrite` to the live server and confirmed the 3D preview is working on live. This was checked by the user in the live app, not by me |
 
 ---
 
@@ -320,10 +320,18 @@ There are no changes to:
 | Date | Change | Files | Commit |
 |---|---|---|---|
 | 2026-12-22 | Plan written and approved | `fix-3d-preview-implementation-plan.md` | with the fix |
-| 2026-12-22 | **Fix:** edge arrays grow only between instructions (`growNodes()` at the top of the loop); `allocNode()` never replaces them. `faces` has a fixed size with an explicit error. `freeNodes` is cleared in place | `patches/3shape-dcm+1.0.0.patch` (regenerated with `npx patch-package 3shape-dcm`) | `no-supabase-rewrite`: fix commit |
+| 2026-12-22 | **Fix:** edge arrays grow only between instructions (`growNodes()` at the top of the loop); `allocNode()` never replaces them. `faces` has a fixed size with an explicit error. `freeNodes` is cleared in place | `patches/3shape-dcm+1.0.0.patch` (regenerated with `npx patch-package 3shape-dcm`) | `no-supabase-rewrite`: `3585c8d` |
 | 2026-12-22 | **Test:** "decodes the samples identically after production minification (SWC)" added. Shared `UPSTREAM_TRIANGLES` and `triangleDigest` helpers | `src/lib/__tests__/model-pipeline.test.ts` | same commit |
-| 2026-12-22 | Ported (cherry-pick) | same files | `phase2-integration` |
-| — | Push and live deploy | — | pending approval |
+| 2026-12-22 | Ported (cherry-pick, no conflicts). Worktree reinstalled from the pristine file with `npx patch-package`; tests (283 passed, 3 skipped), `tsc` and `npm run build` pass | same files | `phase2-integration`: `9b74fc3` |
+| 2026-12-22 | Both branches pushed to origin (user approved) | — | `3585c8d`, `9b74fc3` |
+| 2026-12-22 | Deployed `no-supabase-rewrite` to the live server; user confirmed the 3D preview works on live | — | `3585c8d` |
+| 2026-12-22 | Plan updated with the deploy result | `fix-3d-preview-implementation-plan.md` | not committed yet |
+
+### Still open
+
+- **Saved marks:** marks saved on a shredded scan before the fix may now sit off the real surface (§10). This hasn't been checked, because the live database wasn't available.
+- **Report the minifier bug upstream to SWC:** optional, and it needs approval because it's an outward-facing action (§10).
+- **`phase2-integration` is pushed but not deployed:** it goes live whenever that branch is deployed.
 
 ---
 
