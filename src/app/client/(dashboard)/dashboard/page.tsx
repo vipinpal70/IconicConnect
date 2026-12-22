@@ -2,12 +2,14 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/card";
 import { StatusBadge } from "@/src/components/StatusBadge";
-import { CheckCircle2, ClipboardCheck, Timer, TrendingUp, Inbox } from "lucide-react";
+import { TrendingUp } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { DashboardRangeFilter } from "@/src/components/dashboard/DashboardRangeFilter";
-import { DASHBOARD_RANGE_PHRASES, dashboardRangeQuery, type DashboardRange } from "@/src/lib/dashboard-range";
+import { DASHBOARD_RANGE_LABELS, DASHBOARD_RANGE_PHRASES, dashboardRangeQuery, type DashboardRange } from "@/src/lib/dashboard-range";
+import { KpiRow } from "@/src/components/dashboard/KpiRow";
+import { EMPTY_LAB_COUNTS, labKpiItems, type LabDashboardCounts } from "@/src/components/dashboard/kpi-cards";
 import { useLiveRefresh } from "@/src/hooks/useLiveRefresh";
 import { usePollInterval } from "@/src/lib/live/client";
 import {
@@ -45,37 +47,13 @@ export default function ClientDashboard() {
 
   useLiveRefresh([["client-dashboard-data"]]);
 
-  const counts = dashboardData?.counts || {
-    active: 0,
-    delivered: 0,
-    awaitingAction: 0,
-    holdCount: 0,
-    holdOpenAll: 0,
-    avgTurnaround: "0.0d",
-  };
-  // The Hold card follows the period; its alert pulse counts every case of the lab on hold now.
-  const holdOpenAll: number = counts.holdOpenAll ?? 0;
+  const counts: LabDashboardCounts = dashboardData?.counts ?? EMPTY_LAB_COUNTS;
+  const kpiItems = labKpiItems(counts, { listBase: "/client/cases", from: dashboardData?.from });
 
   const volumeTrends = dashboardData?.volumeTrends || [];
   const breakdownData = dashboardData?.breakdownData || [];
   const activeDesignQueue = dashboardData?.activeDesignQueue || [];
   const activityTimeline = dashboardData?.activityTimeline || [];
-
-  const dynamicKpis = [
-    { label: "Active Designs", value: counts.active, icon: Inbox, color: "text-blue-500", bg: "bg-blue-500/10" },
-    { label: "Delivered", value: counts.delivered, icon: CheckCircle2, color: "text-emerald-500", bg: "bg-emerald-500/10" },
-    { label: "Awaiting Action", value: counts.awaitingAction, icon: ClipboardCheck, color: "text-amber-500", bg: "bg-amber-500/10" },
-    { label: "Avg. Turnaround", value: counts.avgTurnaround, icon: Timer, color: "text-indigo-500", bg: "bg-indigo-500/10" },
-    {
-      label: "Hold Cases",
-      value: counts.holdCount,
-      icon: Timer,
-      color: "text-red-500",
-      bg: "bg-red-500/10",
-      isHoldAlert: holdOpenAll > 0,
-      note: holdOpenAll !== counts.holdCount ? `${holdOpenAll} on hold in total` : undefined,
-    },
-  ];
 
   return (
     
@@ -85,7 +63,7 @@ export default function ClientDashboard() {
             <h1 className="text-lg font-semibold text-foreground">
               Welcome back, {profile?.labName || profile?.fullName || "Iconic Connect"}
             </h1>
-            <p className="text-[11px] text-muted-foreground mt-0.5">Cases received {periodPhrase}</p>
+            <p className="text-[11px] text-muted-foreground mt-0.5">Your lab&apos;s cases</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <DashboardRangeFilter value={range} onChange={setRange} />
@@ -95,32 +73,22 @@ export default function ClientDashboard() {
           </div>
         </div>
 
-        {/* KPI Cards */}
-        <div className={`grid grid-cols-2 lg:grid-cols-5 gap-3 transition-opacity ${updating ? "opacity-60" : ""}`} aria-busy={updating}>
-          {dynamicKpis.map((k) => (
-            <Card
-              key={k.label}
-              className={`shadow-card hover:shadow-glow transition-all border-border/50 cursor-pointer ${k.isHoldAlert ? "border-red-500 shadow-[0_0_10px_rgba(239,68,68,0.35)] animate-pulse ring-1 ring-red-500/30 bg-red-500/5" : ""
-                }`}
-              onClick={() => router.push("/client/cases")}
-            >
-              <CardContent className="p-3.5">
-                <div className="flex items-start justify-between gap-1.5">
-                  <div>
-                    <p className="text-[10px] font-semibold text-muted-foreground uppercase">{k.label}</p>
-                    <p className="text-2xl font-semibold text-foreground mt-0.5">
-                      {isLoading ? "..." : k.value}
-                    </p>
-                    {k.note && <p className="text-[10px] font-medium text-red-600 mt-0.5">{k.note}</p>}
-                  </div>
-                  <div className={`p-1.5 rounded-lg ${k.bg} ${k.color} shadow-sm shrink-0`}>
-                    <k.icon className="h-3.5 w-3.5" />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
+        {/* KPI rows: the lab's open cases right now, then what was received or finished in the period */}
+        <KpiRow
+          title="Right now"
+          subtitle="Your open cases · not affected by the period"
+          items={kpiItems.now}
+          loading={isLoading}
+          gridClassName="grid-cols-2 lg:grid-cols-4"
+        />
+        <KpiRow
+          title={DASHBOARD_RANGE_LABELS[range]}
+          subtitle={`Cases received, approved or closed ${periodPhrase}`}
+          items={kpiItems.period}
+          loading={isLoading}
+          updating={updating}
+          gridClassName="grid-cols-2 lg:grid-cols-5"
+        />
 
         {/* Analytics Section */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

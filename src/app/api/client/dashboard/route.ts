@@ -4,11 +4,13 @@ import { db } from "@/src/db";
 import { cases } from "@/src/db/schema/case";
 import { profiles } from "@/src/db/schema/profile";
 import { activityLogs } from "@/src/db/schema/activity-log";
-import { eq, notInArray, desc, and, isNotNull, gte, sql } from "drizzle-orm";
+import { eq, inArray, desc, and, gte, sql } from "drizzle-orm";
 import { formatActivityLabel, getClientTimelineOverride } from "@/src/lib/activity-log";
 import { getCachedData, setCachedData } from "@/src/lib/redis-cache";
 import { parseDashboardRange, periodCacheSuffix, volumeSeries } from "@/src/lib/dashboard-range";
 import { localBucketKey } from "@/src/lib/dashboard-range-sql";
+import { getDashboardKpis } from "@/src/lib/dashboard-kpis";
+import { LAB_IN_PROGRESS_GROUP_KEYS, OPEN_STATUSES } from "@/src/lib/case-status-groups";
 
 export async function GET(req: NextRequest) {
   try {
@@ -42,34 +44,27 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized role for client dashboard" }, { status: 403 });
     }
 
-    // ?range=&tz= period (default today): counts, volume and breakdown cover cases received in it, average
-    // turnaround covers cases delivered in it, the queue and the timeline cover what changed in it.
+    // ?range=&tz= period (default today). Cards: the lab's open cases right now, plus the period's results
+    // (fix-dashboard-kpi-plan.md §7.2). Volume and breakdown cover cases received in it; the queue and the
+    // timeline cover what changed in it.
     const period = parseDashboardRange(req.nextUrl.searchParams);
     if (!period) {
       return NextResponse.json({ error: "Invalid range" }, { status: 400 });
     }
 
-    const cacheKey = `dashboard:client:${clientId}:${periodCacheSuffix(period)}`;
+    // v2: counts became the now/period cards. The key keeps its dashboard:client:<id>: prefix so the lab's
+    // cache epoch still clears it.
+    const cacheKey = `dashboard:client:${clientId}:v2:${periodCacheSuffix(period)}`;
     const cachedData = await getCachedData<any>(cacheKey);
     if (cachedData) {
       return NextResponse.json(cachedData);
     }
 
     // All aggregation happens in Postgres; the old code pulled every case row (select *) into Node.
-    const activeStatuses = [
-      "scan_received",
-      "scan_verified",
-      "scan_not_verified",
-      "allocated_to_designer",
-      "in_progress",
-      "internal_qc",
-      "client_feedback"
-    ];
     const receivedInPeriod = and(eq(cases.clientId, clientId), gte(cases.createdAt, period.from));
 
-    const [statusRows, categoryRows, volumeRows, queueRows, tatResult, holdAllResult] = await Promise.all([
-      db.select({ status: cases.status, n: sql<number>`count(*)::int` })
-        .from(cases).where(receivedInPeriod).groupBy(cases.status),
+    const [kpis, categoryRows, volumeRows, queueRows] = await Promise.all([
+      getDashboardKpis(period, eq(cases.clientId, clientId)),
       db.select({ category: cases.category, n: sql<number>`count(*)::int` })
         .from(cases).where(receivedInPeriod).groupBy(cases.category),
       db.select({ key: localBucketKey(cases.createdAt, period), n: sql<number>`count(*)::int` })
@@ -88,31 +83,16 @@ export async function GET(req: NextRequest) {
         .from(cases)
         .where(and(
           eq(cases.clientId, clientId),
-          notInArray(cases.status, ["approved", "delivered"]),
+          // Open cases only: cancelled and rejected ones are not "active designs".
+          inArray(cases.status, [...OPEN_STATUSES]),
           gte(cases.updatedAt, period.from),
         ))
         .orderBy(desc(cases.updatedAt))
         .limit(10),
-      db.select({ avgTat: sql<number>`AVG(${cases.tat})` })
-        .from(cases)
-        .where(and(eq(cases.clientId, clientId), isNotNull(cases.tat), gte(cases.deliveredTime, period.from))),
-      // Every case of this lab on hold now, whatever the period: the hold alert must never hide an older hold.
-      db.select({ n: sql<number>`count(*)::int` })
-        .from(cases)
-        .where(and(eq(cases.clientId, clientId), eq(cases.status, "on_hold"))),
     ]);
 
-    const statusCount = (statuses: string[]) =>
-      statusRows.filter((r) => statuses.includes(r.status)).reduce((sum, r) => sum + r.n, 0);
-    const activeCount = statusCount(activeStatuses);
-    const deliveredCount = statusCount(["approved", "delivered"]);
-    const awaitingActionCount = statusCount(["submitted_to_client"]);
-    const holdCount = statusCount(["on_hold"]);
-
-    const avgTatMinutes = tatResult[0]?.avgTat ? Number(tatResult[0].avgTat) : null;
-    const avgTurnaround = avgTatMinutes !== null ? `${(avgTatMinutes / 1440).toFixed(1)}d` : "0.0d";
-
-    const holdOpenAll = holdAllResult[0]?.n ?? 0;
+    const inProgress = LAB_IN_PROGRESS_GROUP_KEYS.reduce((sum, k) => sum + kpis.now[k], 0);
+    const avgTatDays = kpis.period.avgTatDays;
 
     // 2. Case volume per hour (today), day (up to 30 days) or week (90 days), in the viewer's time zone
     const volumeTrends = volumeSeries(period, volumeRows);
@@ -259,13 +239,22 @@ export async function GET(req: NextRequest) {
 
     const dashboardResponse = {
       range: period.range,
+      // Start of the period, for the cards' links to the case list
+      from: period.from.toISOString(),
       counts: {
-        active: activeCount,
-        delivered: deliveredCount,
-        awaitingAction: awaitingActionCount,
-        holdCount,
-        holdOpenAll,
-        avgTurnaround,
+        // Right now
+        inProgress,
+        awaitingApproval: kpis.now.client_review,
+        // With a milling centre (Design + Milling, Milling Only)
+        inProduction: kpis.now.milling,
+        onHold: kpis.now.hold,
+        // In the period
+        received: kpis.period.received,
+        delivered: kpis.period.delivered,
+        cancelled: kpis.period.cancelled,
+        rejected: kpis.period.rejected,
+        // null when nothing was approved in the period: the page shows "—", not "0.0d" (Q7)
+        avgTurnaround: avgTatDays === null ? null : `${avgTatDays.toFixed(1)}d`,
       },
       volumeTrends,
       breakdownData,

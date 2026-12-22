@@ -4,12 +4,14 @@ import { cases } from "@/src/db/schema/case";
 import { profiles } from "@/src/db/schema/profile";
 import { activityLogs } from "@/src/db/schema/activity-log";
 import { createClient } from "@/src/lib/supabase/server";
-import { eq, inArray, notInArray, and, count, desc, gte, sql } from "drizzle-orm";
+import { eq, inArray, and, count, desc, gte } from "drizzle-orm";
 import { parseDashboardRange, periodCacheSuffix } from "@/src/lib/dashboard-range";
 import { isValidRoleForType } from "@/src/lib/auth/role";
 
 import { formatActivityLabel } from "@/src/lib/activity-log";
 import { getCachedData, setCachedData } from "@/src/lib/redis-cache";
+import { getDashboardKpis } from "@/src/lib/dashboard-kpis";
+import { DESIGNER_WORKLOAD_STATUSES } from "@/src/lib/case-status-groups";
 
 export async function GET(req: NextRequest) {
   try {
@@ -35,64 +37,30 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
-    // ?range=&tz= period (default today). KPI counts cover cases received in the period ("Received" is all
-    // of them, the other cards split them by current status), recent activity covers cases updated in it,
-    // designer workload counts open cases received in it.
+    // ?range=&tz= period (default today). KPIs: open cases per group right now, plus the period's results
+    // (fix-dashboard-kpi-plan.md §7.2). Recent activity covers cases updated in the period; designer workload
+    // is each designer's open design work right now.
     const period = parseDashboardRange(req.nextUrl.searchParams);
     if (!period) {
       return NextResponse.json({ error: "Invalid range" }, { status: 400 });
     }
-    const createdInPeriod = gte(cases.createdAt, period.from);
 
-    // Keyed per period (dashboard-changes-implement-plan.md). v4: "Received" became every case received in the
-    // period and Delivered/Cancelled were added, so v3 entries (old shape) are never read again.
-    const cacheKey = `dashboard:admin:v4:${periodCacheSuffix(period)}`;
+    // Keyed per period (dashboard-changes-implement-plan.md). v5: counts became { now, period } and the workload
+    // stopped following the period, so v4 entries (old shape) are never read again.
+    const cacheKey = `dashboard:admin:v5:${periodCacheSuffix(period)}`;
     const cachedData = await getCachedData<any>(cacheKey);
     if (cachedData) {
       return NextResponse.json(cachedData);
     }
 
-    // 1. Fetch KPI Counts
-    // One pass over the period's cases; holdOpenAll counts every case on hold now, whatever the period,
-    // so the pulsing hold alert never hides an older hold.
-    const [[statusRow], [holdAllRow], [activeClientsRow]] = await Promise.all([
-      db
-        .select({
-          // Every case received in the period, whatever its status now (the other cards are slices of it).
-          received: sql<number>`count(*)::int`,
-          inValidation: sql<number>`count(*) filter (where ${cases.status} in ('scan_verified','scan_not_verified'))::int`,
-          inProgress: sql<number>`count(*) filter (where ${cases.status} in ('allocated_to_designer','in_progress','client_feedback'))::int`,
-          internalQc: sql<number>`count(*) filter (where ${cases.status} = 'internal_qc')::int`,
-          awaitClientApproval: sql<number>`count(*) filter (where ${cases.status} = 'submitted_to_client')::int`,
-          holdCase: sql<number>`count(*) filter (where ${cases.status} = 'on_hold')::int`,
-          // Same groups as the ops dashboard's Delivered / Cancelled cards.
-          delivered: sql<number>`count(*) filter (where ${cases.status} in ('approved','delivered'))::int`,
-          cancelled: sql<number>`count(*) filter (where ${cases.status} = 'cancelled')::int`,
-        })
-        .from(cases)
-        .where(createdInPeriod),
-      db
-        .select({ value: count() })
-        .from(cases)
-        .where(eq(cases.status, "on_hold")),
+    // 1. KPI counts over every case (the ops dashboard's "All cases" shows the same numbers)
+    const [kpis, [activeClientsRow]] = await Promise.all([
+      getDashboardKpis(period),
       db
         .select({ value: count() })
         .from(profiles)
-        .where(eq(profiles.role, "client"))
+        .where(eq(profiles.role, "client")),
     ]);
-
-    const counts = {
-      received: statusRow?.received || 0,
-      inValidation: statusRow?.inValidation || 0,
-      inProgress: statusRow?.inProgress || 0,
-      internalQc: statusRow?.internalQc || 0,
-      awaitClientApproval: statusRow?.awaitClientApproval || 0,
-      holdCase: statusRow?.holdCase || 0,
-      delivered: statusRow?.delivered || 0,
-      cancelled: statusRow?.cancelled || 0,
-      holdOpenAll: holdAllRow?.value || 0,
-      activeClients: activeClientsRow?.value || 0,
-    };
 
     // 2. Fetch Recent Cases (with Client and Designer information)
     const recentCasesResult = await db
@@ -156,7 +124,8 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    // 3. Fetch Designer Workload (Include all designers and count their active cases)
+    // 3. Designer Workload: every designer, with the design work they have open right now (Q5). Cancelled,
+    // rejected, on-hold and finished cases are not load.
     const designerLoadResult = await db
       .select({
         id: profiles.id,
@@ -169,8 +138,7 @@ export async function GET(req: NextRequest) {
         cases,
         and(
           eq(cases.designerId, profiles.id),
-          notInArray(cases.status, ["approved", "delivered"]),
-          createdInPeriod,
+          inArray(cases.status, [...DESIGNER_WORKLOAD_STATUSES]),
         )
       )
       .where(eq(profiles.role, "designer"))
@@ -198,7 +166,10 @@ export async function GET(req: NextRequest) {
 
     const dashboardResponse = {
       range: period.range,
-      counts,
+      // Start of the period, for the cards' links to the case list
+      from: period.from.toISOString(),
+      kpis,
+      activeClients: activeClientsRow?.value || 0,
       recentActivities: recentCases,
       designerLoad: designerLoadResult.map((d) => ({
         name: d.fullName || d.email.split("@")[0],

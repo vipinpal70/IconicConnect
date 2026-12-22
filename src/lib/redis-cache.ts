@@ -127,7 +127,8 @@ export async function invalidateCasesCache(
     const keysToDelete: string[] = ['cases:base:admin', 'analytics:admin'];
     // Dashboards are cached per period (`…:<range>:<period start>`, see dashboard-range.ts), so they can't be
     // listed key by key: clear them by pattern, like the case lists.
-    const staffDashboards = [deleteKeysByPattern('dashboard:admin:v4:*'), deleteKeysByPattern('dashboard:ops:*')];
+    // dashboard:admin:* (not one version): a new key version must never escape clearing (fix-dashboard-kpi-plan.md §14).
+    const staffDashboards = [deleteKeysByPattern('dashboard:admin:*'), deleteKeysByPattern('dashboard:ops:*')];
 
     if (clientId) {
       keysToDelete.push(`cases:base:client:${clientId}`);

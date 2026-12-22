@@ -2,13 +2,16 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/card";
 import { Button } from "@/src/components/ui/button";
-import { Inbox, ScanLine, Layers, ShieldCheck, ClipboardCheck, PauseCircle, CheckCircle2, XCircle, MapPin, Building2, CalendarDays } from "lucide-react";
+import { MapPin, Building2, CalendarDays } from "lucide-react";
 import { Badge } from "@/src/components/ui/badge";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { DashboardRangeFilter } from "@/src/components/dashboard/DashboardRangeFilter";
-import { DASHBOARD_RANGE_PHRASES, dashboardRangeQuery, type DashboardRange } from "@/src/lib/dashboard-range";
+import { DASHBOARD_RANGE_LABELS, DASHBOARD_RANGE_PHRASES, dashboardRangeQuery, type DashboardRange } from "@/src/lib/dashboard-range";
+import { KpiRow } from "@/src/components/dashboard/KpiRow";
+import { EMPTY_DASHBOARD_KPIS, staffKpiItems } from "@/src/components/dashboard/kpi-cards";
+import type { DashboardKpis } from "@/src/lib/dashboard-kpis";
 import { useLiveRefresh } from "@/src/hooks/useLiveRefresh";
 import { usePollInterval } from "@/src/lib/live/client";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
@@ -39,43 +42,12 @@ export default function AdminDashboard() {
   // It also shows the newest clients
   useLiveRefresh([["admin-dashboard-data"]], (type, data) => type === "badge" && data.key === "clients" && data.on === true);
 
-  const counts = dashboardData?.counts || {
-    received: 0,
-    inValidation: 0,
-    inProgress: 0,
-    internalQc: 0,
-    awaitClientApproval: 0,
-    holdCase: 0,
-    delivered: 0,
-    cancelled: 0,
-    holdOpenAll: 0,
-    activeClients: 0,
-  };
-  // The Hold card follows the period; its alert pulse counts every case on hold now.
-  const holdOpenAll: number = counts.holdOpenAll ?? 0;
+  const kpis: DashboardKpis = dashboardData?.kpis ?? EMPTY_DASHBOARD_KPIS;
+  const kpiItems = staffKpiItems(kpis, { listBase: "/admin/cases", from: dashboardData?.from });
 
   const designerLoad = dashboardData?.designerLoad || [];
   const recentActivities = dashboardData?.recentActivities || [];
   const recentClients = dashboardData?.recentClients || [];
-
-  const kpis = [
-    { label: "Received", value: counts.received, icon: Inbox, color: "text-blue-500", bg: "bg-blue-500/10" },
-    { label: "In Validation", value: counts.inValidation, icon: ScanLine, color: "text-cyan-500", bg: "bg-cyan-500/10" },
-    { label: "In Progress", value: counts.inProgress, icon: Layers, color: "text-primary", bg: "bg-primary/10" },
-    { label: "Internal QC", value: counts.internalQc, icon: ShieldCheck, color: "text-amber-500", bg: "bg-amber-500/10" },
-    { label: "Client Approval", value: counts.awaitClientApproval, icon: ClipboardCheck, color: "text-indigo-500", bg: "bg-indigo-500/10" },
-    {
-      label: "Hold Cases",
-      value: counts.holdCase,
-      icon: PauseCircle,
-      color: "text-red-500",
-      bg: "bg-red-500/10",
-      isHoldAlert: holdOpenAll > 0,
-      note: holdOpenAll !== counts.holdCase ? `${holdOpenAll} on hold in total` : undefined,
-    },
-    { label: "Delivered", value: counts.delivered ?? 0, icon: CheckCircle2, color: "text-emerald-600", bg: "bg-emerald-500/10" },
-    { label: "Cancelled", value: counts.cancelled ?? 0, icon: XCircle, color: "text-gray-500", bg: "bg-gray-500/10" },
-  ];
 
   return (
 
@@ -83,39 +55,27 @@ export default function AdminDashboard() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-0.5">
             <h1 className="text-xl font-semibold text-foreground">Iconic Connect — Admin</h1>
-            <p className="text-xs text-muted-foreground">Cases received {periodPhrase}, across all client labs</p>
+            <p className="text-xs text-muted-foreground">All client labs</p>
           </div>
           <DashboardRangeFilter value={range} onChange={setRange} />
         </div>
 
-        {/* KPI Row */}
-        <div className={`grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3 transition-opacity ${updating ? "opacity-60" : ""}`} aria-busy={updating}>
-          {kpis.map((k) => (
-            <Card
-              key={k.label}
-              className={`shadow-card hover:shadow-glow transition-all cursor-pointer border-border/50 ${k.isHoldAlert ? "border-red-500 shadow-[0_0_10px_rgba(239,68,68,0.35)] animate-pulse ring-1 ring-red-500/30 bg-red-500/5" : ""
-                }`}
-              onClick={() => router.push("/admin/cases")}
-            >
-              <CardContent className="p-3.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-[9px] font-semibold text-muted-foreground uppercase tracking-wider leading-tight">
-                      {k.label.replace("_", " ").replace("/", " / ")}
-                    </p>
-                    <p className="text-2xl font-semibold text-foreground mt-0.5">
-                      {isLoading ? "..." : k.value}
-                    </p>
-                    {k.note && <p className="text-[10px] font-medium text-red-600 mt-0.5">{k.note}</p>}
-                  </div>
-                  <div className={`p-2 rounded-lg shrink-0 ${k.bg} ${k.color} shadow-sm`}>
-                    <k.icon className="h-3.5 w-3.5" />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
+        {/* KPI rows: open work right now, then what was received or finished in the period */}
+        <KpiRow
+          title="Right now"
+          subtitle="Open cases at every stage · not affected by the period"
+          items={kpiItems.now}
+          loading={isLoading}
+          gridClassName="grid-cols-2 md:grid-cols-4 xl:grid-cols-8"
+        />
+        <KpiRow
+          title={DASHBOARD_RANGE_LABELS[range]}
+          subtitle={`Cases received, approved or closed ${periodPhrase}`}
+          items={kpiItems.period}
+          loading={isLoading}
+          updating={updating}
+          gridClassName="grid-cols-2 md:grid-cols-5"
+        />
 
         {/* Main Content Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -169,7 +129,7 @@ export default function AdminDashboard() {
           <Card className="shadow-card border-border/50">
             <CardHeader className="p-3.5 pb-2 border-b border-border/60 space-y-0">
               <CardTitle className="text-xs font-semibold">Designer Workload</CardTitle>
-              <p className="text-[10px] text-muted-foreground">Open cases received {periodPhrase}</p>
+              <p className="text-[10px] text-muted-foreground">Open design work right now (in design or changes)</p>
             </CardHeader>
             <CardContent className="p-3.5 pt-3">
               {isLoading ? (
