@@ -4,12 +4,12 @@
  * Authors: Antigravity AI
  */
 
-export type CrownBridgeSubCategory = 'Crown' | 'Bridge'
+export type CrownBridgeSubCategory = 'Crown' | 'Bridge' | 'Cutback' | 'Coping' | 'Screw Retained' | 'In-Lay' | 'On-Lay'
 
 export type ImplantSubCategory = 'Robotic' | 'Custom' | 'Ti-Base'
 export type ImplantType = 'Crown' | 'Bridge' | 'On-Lay'
 
-export type ApplianceType = 'Night Guards' | 'Spot Guards' | 'Sports Guard' | 'Mouth Guards' | 'NTI'
+export type ApplianceType = 'Night Guards' | 'Sport Guards' | 'Mouth Guards' | 'NTI'
 export type OcclusionType = 'Even Occlusion' | 'Custom'
 export type Arch = 'Upper' | 'Lower' | 'Both Arches'
 
