@@ -25,6 +25,7 @@
     "db:seed-implant-bars:apply": "node scripts/seed-implant-bars-catalog.mjs --apply",
     "db:seed-price-list": "tsx scripts/seed-price-list.ts",
     "db:seed-price-list:apply": "tsx scripts/seed-price-list.ts --apply",
+    "billing:undercharged": "tsx scripts/list-undercharged-invoices.ts",
     "r2:clean": "tsx src/lib/queue/r2-cleanup-task.ts",
     "r2:clean:dry": "tsx src/lib/queue/r2-cleanup-task.ts --dry-run",
     "r2:clean:schedule": "tsx src/lib/queue/r2-cleanup-scheduler.ts",

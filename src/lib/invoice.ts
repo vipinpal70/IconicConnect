@@ -34,7 +34,7 @@ export function computeTotal(
 
 // ── Unit count extraction from subTypeData ──────────────────────────────────
 
-function extractUnitCount(unitType: 'per_tooth' | 'per_arch', subTypeData: any): number {
+export function extractUnitCount(unitType: 'per_tooth' | 'per_arch', subTypeData: any): number {
   if (unitType === 'per_tooth') {
     const teeth = subTypeData?.teeth
     if (Array.isArray(teeth) && teeth.length > 0) return teeth.length
