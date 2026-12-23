@@ -33,9 +33,21 @@ const ARCH_PRICE: Record<Arch, number> = {
   'Both Arches': 10,
 }
 
-const CB_PRICE: Record<string, number> = {
+const CB_PRICE: Record<CrownBridgeSubCategory, number> = {
   Crown: 10,
   Bridge: 10,
+  Cutback: 10,
+  Coping: 10,
+  'Screw Retained': 10,
+  'In-Lay': 10,
+  'On-Lay': 10,
+}
+
+// The product a saved case type names, spelled as in the price list. Case, spaces and hyphens don't matter.
+function crownBridgeProduct(caseType: string): CrownBridgeSubCategory {
+  const plain = (s: string) => s.toLowerCase().replace(/[^a-z]/g, '')
+  const product = (Object.keys(CB_PRICE) as CrownBridgeSubCategory[]).find((name) => plain(name) === plain(caseType))
+  return product ?? (plain(caseType).includes('bridge') ? 'Bridge' : 'Crown')
 }
 
 const APPLIANCE_PRICES: Record<string, Record<string, Record<string, number>>> = {
@@ -43,11 +55,11 @@ const APPLIANCE_PRICES: Record<string, Record<string, Record<string, number>>> =
     'Even Occlusion': { Upper: 10, Lower: 10, 'Both Arches': 20 },
     'Custom':         { Upper: 15, Lower: 15, 'Both Arches': 25 },
   },
-  'Spot Guards': {
+  'Sport Guards': {
+    '_none':          { Upper: 10, Lower: 10, 'Both Arches': 20 },
     'Even Occlusion': { Upper: 10, Lower: 10, 'Both Arches': 20 },
     'Custom':         { Upper: 15, Lower: 15, 'Both Arches': 25 },
   },
-  'Sports Guard': { '_none': { Upper: 10, Lower: 10, 'Both Arches': 20 } },
   'Mouth Guards': { '_none': { Upper: 10, Lower: 10, 'Both Arches': 20 } },
   'NTI':          { '_none': { Upper: 10, Lower: 10, 'Both Arches': 20 } },
 }
@@ -92,12 +104,10 @@ export function mapCaseToPricingInput(category: string, subTypeData: any): CaseP
   // 1. Crown & Bridge
   if (normalizedCategory === 'crown & bridge' || normalizedCategory === 'crown & bridges') {
     const subCategory = data.sub_category || data.subCategory || data.caseType || 'Crown'
-    const subCatStr = String(subCategory).trim().toLowerCase()
-    const finalSubCat: CrownBridgeSubCategory = subCatStr.includes('bridge') ? 'Bridge' : 'Crown'
-    
+
     return {
       category: 'Crown & Bridge',
-      subCategory: finalSubCat,
+      subCategory: crownBridgeProduct(String(subCategory)),
     }
   }
 
@@ -133,10 +143,9 @@ export function mapCaseToPricingInput(category: string, subTypeData: any): CaseP
     const appType = data.appliance_type || data.applianceType || data.caseType1 || 'Night Guards'
     const appTypeStr = String(appType).trim().toLowerCase()
     let finalAppType: ApplianceType = 'Night Guards'
-    if (appTypeStr.includes('spot')) {
-      finalAppType = 'Spot Guards'
-    } else if (appTypeStr.includes('sports') || appTypeStr.includes('sport')) {
-      finalAppType = 'Sports Guard'
+    // "Spot Guards" was a typo for Sport Guards, since corrected in the price list
+    if (appTypeStr.includes('sport') || appTypeStr.includes('spot')) {
+      finalAppType = 'Sport Guards'
     } else if (appTypeStr.includes('mouth')) {
       finalAppType = 'Mouth Guards'
     } else if (appTypeStr.includes('nti')) {
@@ -204,7 +213,7 @@ export function mapCaseToPricingInput(category: string, subTypeData: any): CaseP
 
   // 5. Cosmetics
   if (normalizedCategory === 'cosmetics' || normalizedCategory === 'cosmetic') {
-    const subCat = data.sub_category || data.subCategory || data.caseType1 || 'Veneers'
+    const subCat = data.sub_category || data.subCategory || data.caseType || data.caseType1 || 'Veneers'
     const subCatStr = String(subCat).trim().toLowerCase()
     let finalSubCat: CosmeticsSubCategory = 'Veneers'
     if (subCatStr.includes('digital') || subCatStr.includes('wax')) {
