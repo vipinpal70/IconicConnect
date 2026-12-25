@@ -19,3 +19,24 @@ export const DUE_DATE_TONE_CLASSES: Record<DueDateTone, string> = {
   soon: 'text-amber-600 font-medium',
   normal: 'text-muted-foreground',
 }
+
+// ── Expected date of a milled case ───────────────────────────────────────────
+
+/** Working days from upload to a finished product. Change them here (final-plan.md §4). */
+export const WORKING_DAYS = { design_milling: 7, milling_only: 5 } as const
+
+/** Monday to Friday, in UTC. */
+export function addWorkingDays(from: Date, days: number): Date {
+  const date = new Date(from)
+  for (let left = days; left > 0; ) {
+    date.setUTCDate(date.getUTCDate() + 1)
+    const day = date.getUTCDay()
+    if (day !== 0 && day !== 6) left--
+  }
+  return date
+}
+
+/** Null for Design Only cases, which have no calculated date. */
+export function expectedDate(serviceType: string, from = new Date()): Date | null {
+  return serviceType in WORKING_DAYS ? addWorkingDays(from, WORKING_DAYS[serviceType as keyof typeof WORKING_DAYS]) : null
+}

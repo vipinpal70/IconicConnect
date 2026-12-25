@@ -77,7 +77,13 @@ export function formatActivityLabel(action: string, details: ActivityDetails, ac
   if (action === 'milling_routing_rule.created') return 'Milling routing rule created'
   if (action === 'milling_routing_rule.updated') return 'Milling routing rule updated'
   if (action === 'milling_routing_rule.deleted') return 'Milling routing rule deleted'
-  if (action === 'case.milling_assigned') return 'Assigned to milling centre'
+  if (action === 'case.milling_assigned') return details?.previousCenterId ? 'Moved to another milling centre' : 'Assigned to milling centre'
+  if (action === 'case.design_partner_assigned') return 'Design given to a centre'
+  if (action === 'case.design_partner_withdrawn') return 'Design taken back from the centre'
+  if (action === 'case.design_file_uploaded') return details?.kind === 'preview' ? 'Preview file uploaded' : 'Design uploaded'
+  if (action === 'case.centre_accepted') return details?.leg === 'design' ? 'Centre accepted the design job' : 'Centre accepted the milling job'
+  if (action === 'case.centre_refused') return details?.leg === 'design' ? 'Centre refused the design job' : 'Centre refused the milling job'
+  if (action === 'case.remake_created') return 'Remake created'
   if (action === 'case.milling_status_updated') {
     const status = typeof details?.status === 'string' ? details.status : null
     switch (status) {
@@ -138,6 +144,12 @@ export function formatActivityLabel(action: string, details: ActivityDetails, ac
   return action.replace(/\./g, ' ')
 }
 
+// What happens between Iconic and a centre
+const CENTRE_ACTIONS = new Set([
+  'case.design_partner_assigned', 'case.design_partner_withdrawn', 'case.design_file_uploaded',
+  'case.centre_accepted', 'case.centre_refused',
+])
+
 /**
  * Milling-stage events must never surface milling terminology, centre names,
  * or shipment/tracking detail to the dental lab — see the milling
@@ -149,14 +161,17 @@ export function getClientTimelineOverride(
   action: string,
   details: ActivityDetails
 ): { clientLabel?: string; clientHidden?: boolean } | null {
-  if (action === 'case.milling_assigned') return { clientLabel: 'Sent to production' }
+  if (action === 'case.milling_assigned') return details?.previousCenterId ? { clientHidden: true } : { clientLabel: 'Sent to production' }
+  if (CENTRE_ACTIONS.has(action)) return { clientHidden: true }
   if (action === 'case.milling_status_updated') {
     const status = typeof details?.status === 'string' ? details.status : null
     switch (status) {
       case 'dispatched':
         return { clientLabel: 'Shipped by Iconic' }
+      case 'delivered':
+        return { clientLabel: 'Delivered' }
       default:
-        // ready_for_milling / milling_in_progress / milling_qc / delivered all
+        // ready_for_milling / milling_in_progress / milling_qc all
         // collapse into the coarse "In Production" status client-side already —
         // no extra timeline line needed for these intermediate transitions.
         return { clientHidden: true }
@@ -183,6 +198,7 @@ function buildCaseTimelineEvent({
     label: formatActivityLabel(action, details ?? null, actor.role),
     actor: formatActivityActor(actor),
     actionAt: new Date().toISOString(),
+    ...(actor.userType === 'milling_portal' ? { clientActor: 'Iconic' } : {}),
     ...getClientTimelineOverride(action, details ?? null),
   }
 }

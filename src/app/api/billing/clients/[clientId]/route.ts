@@ -12,6 +12,7 @@ import { profiles } from '@/src/db/schema/profile'
 import { serviceCatalog, clientPriceList } from '@/src/db/schema/price-list'
 import { eq, and, gte, lte, inArray, asc } from 'drizzle-orm'
 import { createClient } from '@/src/lib/supabase/server'
+import { chargeShare, isBillable } from '@/src/lib/case-rules'
 import { getCachedData, setCachedData } from '@/src/lib/redis-cache'
 
 const BILLING_TTL = 1800 // 30 minutes
@@ -164,7 +165,7 @@ export async function GET(
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
-    const cacheKey = `billing:client:${clientId}:${startDateParam ?? 'all'}:${endDateParam ?? 'all'}`
+    const cacheKey = `billing:client:${clientId}:${startDateParam ?? 'all'}:${endDateParam ?? 'all'}:v2`
     const cached = await getCachedData<unknown>(cacheKey)
     if (cached) return NextResponse.json(cached)
 
@@ -238,7 +239,10 @@ export async function GET(
     let totalPrice = 0
     const detailedCases = clientCases.map(c => {
       const serviceType = c.serviceType === 'design_milling' || c.serviceType === 'milling_only' ? c.serviceType : 'design_only'
-      const price = computeCasePrice(c.category, c.subTypeData, serviceType, getPrice)
+      const fullPrice = computeCasePrice(c.category, c.subTypeData, serviceType, getPrice)
+      // A cancelled case shows its price until it has a charge; isBillable keeps it off invoices
+      const share = c.chargePercent === null ? 1 : chargeShare(c)
+      const price = parseFloat((fullPrice * share).toFixed(2))
       totalPrice += price
       return {
         id: c.id,
@@ -249,6 +253,8 @@ export async function GET(
         createdAt: c.createdAt,
         dueDate: c.dueDate,
         price,
+        billable: isBillable(c),
+        chargePercent: c.chargePercent,
         serviceType,
         scanFileName: scanFileMap.get(c.id) ?? null,
       }

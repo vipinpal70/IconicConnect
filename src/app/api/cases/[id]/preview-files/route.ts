@@ -4,9 +4,11 @@ import { db } from '@/src/db';
 import { cases, casePreviewFiles } from '@/src/db/schema/case';
 import { profiles } from '@/src/db/schema/profile';
 import { createClient } from '@/src/lib/supabase/server';
+import { denyMillingPortal, isLabRole } from '@/src/lib/case-access';
 import { eq, desc, sql } from 'drizzle-orm';
 import { logActivity } from '@/src/lib/activity-log';
 import { invalidateCasesCache } from '@/src/lib/redis-cache';
+import { isDesignReleasedToLab, isMilled } from '@/src/lib/case-rules';
 
 const UPLOAD_ROLES = new Set(['admin', 'qc', 'designer']);
 const MAX_PREVIEW_FILES = 5;
@@ -47,6 +49,8 @@ export async function GET(
     if (!profile) {
       return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
     }
+    const millingDenied = denyMillingPortal(profile);
+    if (millingDenied) return millingDenied;
 
     const caseRecord = await db.select().from(cases).where(eq(cases.id, id)).limit(1).then(res => res[0]);
 
@@ -57,6 +61,11 @@ export async function GET(
     const effectiveClientId = profile.role === 'subuser' ? (profile.createdBy ?? profile.id) : profile.id;
     if ((profile.role === 'client' || profile.role === 'subuser') && caseRecord.clientId !== effectiveClientId) {
       return NextResponse.json({ error: 'Forbidden: You can only view preview files for cases from your lab' }, { status: 403 });
+    }
+
+    // The lab gets the design of a milled case after delivery
+    if (isLabRole(profile.role) && isMilled(caseRecord.serviceType) && !isDesignReleasedToLab(caseRecord.serviceType, caseRecord.status)) {
+      return NextResponse.json({ data: [] });
     }
 
     const previewFiles = await db.select().from(casePreviewFiles)
@@ -107,6 +116,8 @@ export async function POST(
     if (!profile) {
       return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
     }
+    const millingDenied = denyMillingPortal(profile);
+    if (millingDenied) return millingDenied;
 
     if (!UPLOAD_ROLES.has(profile.role)) {
       return NextResponse.json({ error: 'Forbidden: Only Admin, QC or Designer can upload preview files' }, { status: 403 });

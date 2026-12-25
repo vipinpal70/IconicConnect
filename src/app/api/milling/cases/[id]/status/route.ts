@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { and, eq } from 'drizzle-orm'
 import { db } from '@/src/db'
-import { cases } from '@/src/db/schema/case'
+import { cases, INTERNAL_STATUS_LABELS } from '@/src/db/schema/case'
 import { millingCaseAssignments, millingStatusEnum } from '@/src/db/schema/milling'
 import { requireMillingUser } from '@/src/lib/milling/portal-guard'
 import { logActivity } from '@/src/lib/activity-log'
+import { nextMillingStep } from '@/src/lib/case-rules'
+import { notifyCaseStatusChanged } from '@/src/lib/notifications/notification-dispatcher'
 import { invalidateCasesCache } from '@/src/lib/redis-cache'
 
 // A hold lasts until it is released and a cancellation is final: production progress must not end either.
@@ -45,6 +47,15 @@ export async function PATCH(
       const blocked = BLOCKED_MESSAGES[current?.status ?? '']
       if (blocked) return { blocked }
 
+      // Read again under the lock: the case may have moved to another centre, or a second click came first
+      const [now] = await tx.select().from(millingCaseAssignments).where(eq(millingCaseAssignments.id, assignment.id)).for('update')
+      if (!now?.millingStatus || now.productionCenterId !== auth.millingCenterId) return { blocked: 'This case is no longer with your centre.' }
+      if (!now.productionAcceptedAt) return { blocked: 'Please accept this milling job before starting.' }
+      const next = nextMillingStep(now.millingStatus)
+      if (status !== next) {
+        return { blocked: next ? `The next step for this case is "${INTERNAL_STATUS_LABELS[next]}".` : 'This case has already been delivered.' }
+      }
+
       const [updated] = await tx
         .update(millingCaseAssignments)
         .set({ millingStatus: status, updatedAt: new Date() })
@@ -66,6 +77,16 @@ export async function PATCH(
     const { updated, caseRecord } = result
 
     await invalidateCasesCache(caseRecord?.clientId, id).catch(() => {})
+    if (caseRecord && (status === 'dispatched' || status === 'delivered')) {
+      await notifyCaseStatusChanged({
+        actorUserId: auth.profile.id,
+        targetUserId: caseRecord.clientId,
+        caseId: id,
+        caseNumber: caseRecord.caseNumber ?? '',
+        status,
+        serviceType: caseRecord.serviceType,
+      }).catch((err) => console.error('[milling status] Failed to notify the lab:', err))
+    }
 
     await logActivity({
       actor: auth.profile,

@@ -38,7 +38,11 @@ export async function POST(
       return NextResponse.json({ error: 'Case not found or not assigned to your centre for design' }, { status: 404 })
     }
 
-    const [caseForCache] = await db.select({ clientId: cases.clientId }).from(cases).where(eq(cases.id, id)).limit(1)
+    const [caseForCache] = await db.select({ clientId: cases.clientId, status: cases.status }).from(cases).where(eq(cases.id, id)).limit(1)
+    // After that the design is with QC or already approved: replacing it would skip the checklist
+    if (caseForCache && caseForCache.status !== 'in_progress') {
+      return NextResponse.json({ error: 'Design files can only be changed while the design is in progress' }, { status: 409 })
+    }
     const [lab] = caseForCache
       ? await db.select({ id: profiles.id, role: profiles.role, labName: profiles.labName }).from(profiles).where(eq(profiles.id, caseForCache.clientId)).limit(1)
       : []

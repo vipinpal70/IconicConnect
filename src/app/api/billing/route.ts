@@ -8,9 +8,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/src/db'
 import { cases } from '@/src/db/schema/case'
 import { profiles } from '@/src/db/schema/profile'
-import { eq, or } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { createClient } from '@/src/lib/supabase/server'
 import { mapCaseToPricingInput, calculateCasePrice } from '@/src/lib/pricing'
+import { chargeShare, isBillable } from '@/src/lib/case-rules'
 import { getCachedData, setCachedData } from '@/src/lib/redis-cache'
 
 const BILLING_ALL_KEY = 'billing:all'
@@ -34,11 +35,11 @@ export async function GET(req: NextRequest) {
     const cached = await getCachedData<unknown[]>(BILLING_ALL_KEY)
     if (cached) return NextResponse.json(cached)
 
-    // Fetch all cases that are completed (approved or delivered)
-    const completedCases = await db.select()
+    // Everything that can be billed (see isBillable)
+    const completedCases = (await db.select()
       .from(cases)
-      .where(or(eq(cases.status, 'approved'), eq(cases.status, 'delivered')))
-      .orderBy(cases.createdAt)
+      .where(inArray(cases.status, ['approved', 'delivered', 'cancelled']))
+      .orderBy(cases.createdAt)).filter(isBillable)
 
     // Fetch all clients to map their names
     const clients = await db.select().from(profiles).where(eq(profiles.role, 'client'))
@@ -73,7 +74,7 @@ export async function GET(req: NextRequest) {
       for (const c of group.cases) {
         const pricingInput = mapCaseToPricingInput(c.category || '', c.subTypeData)
         if (pricingInput) {
-          amount += calculateCasePrice(pricingInput)
+          amount += calculateCasePrice(pricingInput) * chargeShare(c)
         }
       }
 

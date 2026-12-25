@@ -1,4 +1,5 @@
 import { resolveCaseSubCategory } from '@/src/lib/pricing'
+import { millingDetailList } from './details'
 
 // Structural, not the full `Case` row — lets callers that only selected a
 // handful of columns (e.g. a joined dashboard query) pass their row through
@@ -19,6 +20,8 @@ export interface MillingCaseView {
   toothNumbers: number[]
   modelRequired: boolean
   dueDate: string | null
+  /** Material, shade, implant system, finish: only what the lab filled in. */
+  details: { label: string; value: string }[]
 }
 
 function extractToothNumbers(subTypeData: unknown): number[] {
@@ -47,5 +50,6 @@ export function toMillingCaseView(caseRecord: MillingCaseViewSource): MillingCas
     toothNumbers: extractToothNumbers(caseRecord.subTypeData),
     modelRequired: data.modelRequired === 'yes',
     dueDate: caseRecord.dueDate ? caseRecord.dueDate.toISOString() : null,
+    details: millingDetailList(caseRecord.subTypeData),
   }
 }

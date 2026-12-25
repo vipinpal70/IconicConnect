@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { eq } from 'drizzle-orm'
 import { db } from '@/src/db'
 import { millingCenters } from '@/src/db/schema/milling'
+import { getCapacity } from '@/src/lib/milling/capacity'
+import { getMonthlyCosts } from '@/src/lib/milling/costs'
 import { requireAdmin } from '@/src/lib/milling/admin-guard'
 import { logActivity } from '@/src/lib/activity-log'
 
@@ -23,7 +25,8 @@ export async function GET(
     if (!center) {
       return NextResponse.json({ error: 'Milling centre not found' }, { status: 404 })
     }
-    return NextResponse.json({ data: center })
+    const [capacity, monthlyCosts] = await Promise.all([getCapacity([id]), getMonthlyCosts(id)])
+    return NextResponse.json({ data: { ...center, capacity: capacity.get(id) ?? null, monthlyCosts } })
   } catch (error) {
     console.error('[admin/milling/centers/[id] GET]', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
@@ -49,7 +52,7 @@ export async function PATCH(
       name, contactName, email, phone, city, state, country, active,
       legalName, ownerName, ownerEmail, ownerPhone,
       financePocName, financePocEmail, financePocPhone,
-      statesServed, avgTatDays, enabledServiceTypes,
+      statesServed, avgTatDays, enabledServiceTypes, monthlyCapacity,
     } = body
 
     const updates: Partial<typeof millingCenters.$inferInsert> = { updatedAt: new Date() }
@@ -72,6 +75,13 @@ export async function PATCH(
       updates.statesServed = Array.isArray(statesServed) && statesServed.length ? statesServed : null
     }
     if (avgTatDays !== undefined) updates.avgTatDays = avgTatDays === null || avgTatDays === '' ? null : Number(avgTatDays)
+    if (monthlyCapacity !== undefined) {
+      const limit = monthlyCapacity === null || monthlyCapacity === '' ? null : Number(monthlyCapacity)
+      if (limit !== null && (!Number.isInteger(limit) || limit < 0 || limit > 1_000_000)) {
+        return NextResponse.json({ error: 'Monthly capacity must be a whole number, or empty for no limit' }, { status: 400 })
+      }
+      updates.monthlyCapacity = limit
+    }
     if (Array.isArray(enabledServiceTypes)) updates.enabledServiceTypes = enabledServiceTypes
 
     const [center] = await db

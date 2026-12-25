@@ -10,14 +10,15 @@ import { isValidRoleForType } from '@/src/lib/auth/role';
 import { logActivity } from '@/src/lib/activity-log';
 import { NotificationService } from '@/src/lib/notifications/notification-service';
 import { NotificationType } from '@/src/lib/notifications/notification-events';
-import { notifyCaseStatusChanged, notifyDesignCentre } from '@/src/lib/notifications/notification-dispatcher';
+import { notifyCaseStatusChanged, notifyCentre } from '@/src/lib/notifications/notification-dispatcher';
 import { invalidateCasesCache, getCachedData, setCachedData, deleteCachedData } from '@/src/lib/redis-cache';
 import { canTransitionCaseStatus } from '@/src/lib/case-status-transitions';
 import { canCancelCase } from '@/src/lib/case-utils';
 import type { CaseStatus, ServiceType } from '@/src/lib/case-status-mapping';
 import { millingCaseAssignments } from '@/src/db/schema/milling';
-import { partnerToResume } from '@/src/lib/milling/assignment';
-import { denyUnlessMillingAssigned, timelineForClient, isLabRole, stripStaffOnlyCaseFields } from '@/src/lib/case-access';
+import { partnerToResume, releaseAssignments } from '@/src/lib/milling/assignment';
+import { hasMillingStarted, isInProduction, isMilled } from '@/src/lib/case-rules';
+import { denyMillingPortal, timelineForClient, isLabRole, stripStaffOnlyCaseFields } from '@/src/lib/case-access';
 
 const CASE_DETAIL_TTL = 300 // 5 minutes
 import { chatMessages } from '@/src/db/schema/chat';
@@ -61,6 +62,9 @@ type CaseUpdateData = {
   outputFile?: string | null
   previewFile?: string | null
   outputNote?: string | null
+  approvalChecklist?: string[]
+  chargePercent?: number | null
+  designSource?: 'internal'
 }
 
 function getErrorMessage(error: unknown) {
@@ -97,7 +101,8 @@ export async function GET(
       return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
     }
 
-    const millingDenied = await denyUnlessMillingAssigned(profile, id);
+    // Centres have their own view of a case, without the lab: /api/milling/cases/[id]
+    const millingDenied = denyMillingPortal(profile);
     if (millingDenied) return millingDenied;
 
     const detailCacheKey = `case:detail:${id}`
@@ -214,6 +219,17 @@ export async function PUT(
       }
     }
 
+    // Production steps belong to the milling assignment and to the centre, and Iconic's QC is the final approval
+    // of a milled case. A status set here would skip the checks of both.
+    if (body.status && isMilled(caseRecord.serviceType)) {
+      if (isInProduction(body.status)) {
+        return NextResponse.json({ error: 'Assign a milling centre to start production. The centre then updates each step.' }, { status: 400 });
+      }
+      if (body.status === 'submitted_to_client' || body.status === 'approved') {
+        return NextResponse.json({ error: 'This case is approved by the QC checklist, not by the lab' }, { status: 400 });
+      }
+    }
+
     // Cancellation is authorized by role + current status in one place, so
     // every interface (client, admin, ops/QC/designer, milling) is held to
     // the same rule rather than relying on each portal hiding its button.
@@ -222,6 +238,21 @@ export async function PUT(
       if (!cancelCheck.allowed) {
         return NextResponse.json({ error: `Forbidden: ${cancelCheck.reason}` }, { status: 403 });
       }
+    }
+
+    // The centres working on this case. A held case remembers in its assignment how far milling got.
+    const [assignmentBefore] = body.status
+      ? await db.select().from(millingCaseAssignments).where(eq(millingCaseAssignments.caseId, id)).limit(1)
+      : [];
+    if (body.status === 'cancelled' && profile.role === 'admin' &&
+        (hasMillingStarted(caseRecord.status) || (caseRecord.status === 'on_hold' && hasMillingStarted(assignmentBefore?.millingStatus ?? '')))) {
+      if (!Number.isInteger(body.chargePercent) || body.chargePercent < 0 || body.chargePercent > 100) {
+        return NextResponse.json({
+          error: 'Milling has started. Choose how much of the price to charge the lab: 0 to 100%',
+          code: 'charge_required',
+        }, { status: 400 });
+      }
+      updateData.chargePercent = body.chargePercent;
     }
 
     // Validate and build updates based on role
@@ -501,14 +532,22 @@ export async function PUT(
         return NextResponse.json({ error: 'Forbidden: Design partners cannot modify case properties or assignments' }, { status: 403 });
       }
 
-      if (body.outputFile !== undefined) updateData.outputFile = body.outputFile;
-      if (body.previewFile !== undefined) updateData.previewFile = body.previewFile;
-      if (body.outputNote !== undefined) updateData.outputNote = body.outputNote;
+      if (body.outputFile !== undefined || body.previewFile !== undefined || body.outputNote !== undefined) {
+        if (caseRecord.status !== 'in_progress') {
+          return NextResponse.json({ error: 'Design files can only be changed while the design is in progress' }, { status: 409 });
+        }
+        if (body.outputFile !== undefined) updateData.outputFile = body.outputFile;
+        if (body.previewFile !== undefined) updateData.previewFile = body.previewFile;
+        if (body.outputNote !== undefined) updateData.outputNote = body.outputNote;
+      }
 
       const current = caseRecord.status;
       const target = body.status;
       if (target) {
         if (target === 'in_progress' && (current === 'allocated_to_designer' || current === 'client_feedback')) {
+          if (!assignment.designAcceptedAt) {
+            return NextResponse.json({ error: 'Please accept this design job before starting' }, { status: 409 });
+          }
           updateData.status = target;
         } else if (target === 'internal_qc' && current === 'in_progress') {
           if (!caseRecord.qcId) {
@@ -532,6 +571,19 @@ export async function PUT(
       ? await partnerToResume(id)
       : null;
     if (resumedPartnerId) updateData.status = 'allocated_to_designer';
+
+    // Any other resume starts from the beginning, with nobody assigned
+    const fromBeginning = updateData.status === 'scan_received' && caseRecord.status === 'on_hold';
+    if (fromBeginning && caseRecord.designSource === 'partner') updateData.designSource = 'internal';
+    // Back to a step before milling: the milling centre loses the case
+    const leavesProduction = Boolean(updateData.status) && !['on_hold', 'cancelled'].includes(updateData.status!) &&
+      (caseRecord.status === 'on_hold' || isInProduction(caseRecord.status));
+
+    // Each design needs its own completed checklist
+    if (updateData.status === 'internal_qc' ||
+        (caseRecord.status === 'internal_qc' && updateData.outputFile !== undefined && updateData.outputFile !== caseRecord.outputFile)) {
+      updateData.approvalChecklist = [];
+    }
 
     // Auto-timestamp: first time work starts
     if (updateData.status === 'in_progress' && !caseRecord.startTime) {
@@ -617,7 +669,15 @@ export async function PUT(
       ? body.clientMassage.trim()
       : '';
 
-    const { updated: updatedCase, rejectionMessage } = await db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
+      // A centre may have moved the case on since it was read above
+      if (updateData.status && isMilled(caseRecord.serviceType)) {
+        const [now] = await tx.select({ status: cases.status }).from(cases).where(eq(cases.id, id)).for('update');
+        if (now?.status !== caseRecord.status) return { changed: true as const };
+      }
+      const released = leavesProduction
+        ? await releaseAssignments(tx, { caseId: id, actorId: profile.id, resumedPartnerId, fromBeginning })
+        : [];
       // Locked so a double submit writes the line once
       const [before] = rejectionReason
         ? await tx.select({ status: cases.status }).from(cases).where(eq(cases.id, id)).for('update')
@@ -647,8 +707,12 @@ export async function PUT(
         );
       }
 
-      return { updated, rejectionMessage };
+      return { updated, rejectionMessage, released };
     });
+    if ('changed' in result) {
+      return NextResponse.json({ error: 'This case was just changed by someone else. Reload it and try again.' }, { status: 409 });
+    }
+    const { updated: updatedCase, rejectionMessage, released } = result;
 
     if (rejectionMessage) {
       await announceChatMessage(updatedCase[0], rejectionMessage, profile.fullName);
@@ -675,10 +739,15 @@ export async function PUT(
         }).catch(err => console.error(`[NotificationTrigger] Failed to dispatch ${type}:`, err));
       };
 
-      if (resumedPartnerId) {
-        notifyDesignCentre(resumedPartnerId, id, 'resumed', actorUserId).catch((err) =>
-          console.error('[CaseNotificationTrigger] Failed to notify design centre of resume:', err)
+      const tellCentre = (centerId: string, event: Parameters<typeof notifyCentre>[2]) =>
+        notifyCentre(centerId, id, event, actorUserId).catch((err) =>
+          console.error(`[CaseNotificationTrigger] Failed to notify a centre (${event}):`, err)
         );
+      if (resumedPartnerId) void tellCentre(resumedPartnerId, 'resumed');
+      for (const centerId of released) void tellCentre(centerId, 'withdrawn');
+      if (updateData.status !== caseRecord.status && (updateData.status === 'cancelled' || updateData.status === 'on_hold')) {
+        const working = new Set([assignmentBefore?.designCenterId, assignmentBefore?.millingStatus ? assignmentBefore.productionCenterId : null]);
+        for (const centerId of working) if (centerId) void tellCentre(centerId, updateData.status);
       }
 
       // 1. Case Assigned: designerId changed
@@ -794,22 +863,10 @@ export async function PUT(
             );
           }
 
-          // QC/admin rejected a partner-designed case back to in_progress —
-          // notify the design centre (case-flow-update-plan.md §7.2/§13.2 #7:
-          // a rejection always returns to the SAME centre). A null
-          // designerId on a case leaving internal_qc means design was done
-          // by a partner, not internally.
-          if (status === 'in_progress' && caseRecord.status === 'internal_qc' && !caseRecord.designerId) {
-            const [assignmentForReject] = await db
-              .select({ designCenterId: millingCaseAssignments.designCenterId })
-              .from(millingCaseAssignments)
-              .where(eq(millingCaseAssignments.caseId, id))
-              .limit(1);
-            if (assignmentForReject?.designCenterId) {
-              notifyDesignCentre(assignmentForReject.designCenterId, id, 'revision_requested', actorUserId).catch((err) =>
-                console.error('[CaseNotificationTrigger] Failed to notify design centre of revision:', err)
-              );
-            }
+          // A design that needs changes goes back to the centre that made it
+          if (caseRecord.designSource === 'partner' && assignmentBefore?.designCenterId &&
+              ['in_progress', 'client_feedback'].includes(status) && ['internal_qc', 'change_requested'].includes(caseRecord.status)) {
+            void tellCentre(assignmentBefore.designCenterId, 'revision_requested');
           }
         }
       }
@@ -874,6 +931,7 @@ export async function PUT(
       ])
     }
 
+    if (profile.userType === 'milling_portal') return NextResponse.json({ data: { id, status: updatedCase[0]?.status } });
     return NextResponse.json({ data: stripStaffOnlyCaseFields(updatedCase[0], profile.role) });
   } catch (error: unknown) {
     console.error('Update case error:', error);

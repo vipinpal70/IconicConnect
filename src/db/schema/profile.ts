@@ -62,6 +62,7 @@ export const profiles = pgTable('profiles', {
   labName: varchar('lab_name', { length: 150 }),
 
   // Location
+  address: varchar('address', { length: 255 }), // street and number
   postalCode: varchar('postal_code', { length: 20 }),
   city: varchar('city', { length: 100 }),
   state: varchar('state', { length: 100 }),

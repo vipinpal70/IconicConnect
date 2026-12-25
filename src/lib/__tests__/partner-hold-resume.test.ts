@@ -31,7 +31,7 @@ vi.mock('@/src/db', () => {
 vi.mock('@/src/lib/supabase/server', () => ({ createClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: 'admin' } } }) } }) }))
 vi.mock('@/src/lib/activity-log', () => ({ logActivity: vi.fn(async () => undefined) }))
 vi.mock('@/src/lib/notifications/notification-service', () => ({ NotificationService: { dispatch: vi.fn(async () => undefined) } }))
-vi.mock('@/src/lib/notifications/notification-dispatcher', () => ({ notifyCaseStatusChanged: vi.fn(async () => undefined), notifyDesignCentre: h.notifyCentre }))
+vi.mock('@/src/lib/notifications/notification-dispatcher', () => ({ notifyCaseStatusChanged: vi.fn(async () => undefined), notifyCentre: h.notifyCentre, notifyIconicTeam: vi.fn(async () => undefined) }))
 vi.mock('@/src/lib/redis-cache', () => ({ invalidateCasesCache: vi.fn(async () => undefined), deleteCachedData: vi.fn(async () => undefined), getCachedData: vi.fn(), setCachedData: vi.fn() }))
 vi.mock('@/src/lib/queue/case-cleanup', () => ({ caseObjectKeys: vi.fn(), enqueueCaseCleanup: vi.fn() }))
 vi.mock('@/src/lib/queue/chat-jobs', () => ({ announceChatMessage: vi.fn() }))
@@ -73,6 +73,7 @@ describe('design partner cases on hold', () => {
 
   it('resuming an internally designed case still goes to Scan Received', async () => {
     h.rows.cases[0].designSource = 'internal'
+    h.rows.milling_case_assignments = []
     expect((await resume()).status).toBe(200)
     expect(caseUpdate()).toMatchObject({ status: 'scan_received' })
     expect(h.notifyCentre).not.toHaveBeenCalled()

@@ -1,36 +1,14 @@
 import { NextResponse } from 'next/server'
-import { eq } from 'drizzle-orm'
-import { db } from '@/src/db'
-import { millingCaseAssignments } from '@/src/db/schema/milling'
+import { isDesignReleasedToLab, isMilled } from './case-rules'
 import type { CaseTimelineEvent } from '@/src/db/schema/case'
 import type { Profile } from '@/src/db/schema/profile'
 
 /**
- * Milling-centre accounts are third-party partners. They may only touch cases that are assigned to
- * THEIR centre (design leg or production leg). Returns a 404 response when not assigned (so case ids
- * can't be probed), or null when access is fine / the caller isn't a milling account.
+ * Milling-centre accounts are third-party partners who must not see the lab, its notes or its images. They read
+ * a case through /api/milling/cases/[id] only; the lab and staff routes answer 404, so case ids can't be probed.
  */
-export async function denyUnlessMillingAssigned(
-  profile: Pick<Profile, 'userType' | 'millingCenterId'>,
-  caseId: string,
-): Promise<NextResponse | null> {
-  if (profile.userType !== 'milling_portal') return null
-  if (!profile.millingCenterId) {
-    return NextResponse.json({ error: 'Case not found' }, { status: 404 })
-  }
-  const [assignment] = await db
-    .select({
-      designCenterId: millingCaseAssignments.designCenterId,
-      productionCenterId: millingCaseAssignments.productionCenterId,
-    })
-    .from(millingCaseAssignments)
-    .where(eq(millingCaseAssignments.caseId, caseId))
-    .limit(1)
-  const mine =
-    assignment &&
-    (assignment.designCenterId === profile.millingCenterId ||
-      assignment.productionCenterId === profile.millingCenterId)
-  return mine ? null : NextResponse.json({ error: 'Case not found' }, { status: 404 })
+export function denyMillingPortal(profile: Pick<Profile, 'userType'>): NextResponse | null {
+  return profile.userType === 'milling_portal' ? NextResponse.json({ error: 'Case not found' }, { status: 404 }) : null
 }
 
 /**
@@ -42,17 +20,24 @@ export function timelineForClient(timeline: unknown): CaseTimelineEvent[] {
   if (!Array.isArray(timeline)) return []
   return (timeline as CaseTimelineEvent[])
     .filter((e) => !e.clientHidden)
-    .map((e) => (e.clientLabel ? { ...e, label: e.clientLabel } : e))
-    .map(({ clientLabel: _cl, clientHidden: _ch, ...rest }) => rest as CaseTimelineEvent)
+    .map(({ clientLabel, clientActor, clientHidden: _ch, ...e }) => ({
+      ...e, label: clientLabel ?? e.label, actor: clientActor ?? e.actor,
+    }))
 }
 
 /**
- * Bulk-download tracking: the lab may see ITS download flag, but never that/when Iconic staff downloaded its
- * files. Strip the staff-only field from every lab-role case payload.
+ * What a lab must not see of its own case: when Iconic staff downloaded its files (it does see ITS own download
+ * flag), that a centre works on it, and the design of a milled case before delivery.
  */
 export function stripStaffOnlyCaseFields<T extends Record<string, unknown>>(row: T, role: string): T {
-  if (role !== 'client' && role !== 'subuser') return row
-  const { internalFilesDownloadedAt: _internal, internalFilesDownloadedBy: _by, clientOutputDownloadedBy: _cby, ...rest } = row as Record<string, unknown>
+  if (!isLabRole(role)) return row
+  const {
+    internalFilesDownloadedAt: _internal, internalFilesDownloadedBy: _by, clientOutputDownloadedBy: _cby,
+    designSource: _source, approvalChecklist: _checklist, ...rest
+  } = row as Record<string, unknown>
+  if (isMilled(rest.serviceType as string) && !isDesignReleasedToLab(rest.serviceType as string, String(rest.status))) {
+    for (const field of ['outputFile', 'previewFile', 'outputNote']) if (field in rest) rest[field] = null
+  }
   return rest as T
 }
 

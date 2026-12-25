@@ -46,6 +46,9 @@ export const assignmentActionEnum = pgEnum('assignment_action', [
   'reassigned',
   'withdrawn',
   'auto_advanced',
+  'accepted',
+  'refused',
+  'released', // taken back because the case restarts from the beginning
 ])
 
 export const millingCenters = pgTable('milling_centers', {
@@ -75,6 +78,8 @@ export const millingCenters = pgTable('milling_centers', {
   // e.g. ['CA','NY'] — literal ['ALL'] sentinel means all states served
   statesServed: text('states_served').array(),
   avgTatDays: integer('avg_tat_days'),
+  // Milling cases per calendar month; null = no limit (final-plan.md §2)
+  monthlyCapacity: integer('monthly_capacity'),
   enabledServiceTypes: text('enabled_service_types').array().notNull().default(sql`'{}'::text[]`),
 
   active: boolean('active').default(true).notNull(),
@@ -174,6 +179,17 @@ export const millingCaseAssignments = pgTable(
     shipToAddress: text('ship_to_address'),
     designAssignedAt: timestamp('design_assigned_at'),
     productionAssignedAt: timestamp('production_assigned_at'),
+    // The centre's answer to each job, and when Admin/QC were told there was none after 24 hours
+    designAcceptedAt: timestamp('design_accepted_at'),
+    productionAcceptedAt: timestamp('production_accepted_at'),
+    designAlertedAt: timestamp('design_alerted_at'),
+    productionAlertedAt: timestamp('production_alerted_at'),
+    // What the centre charges Iconic, as priced when it was assigned
+    designCost: numeric('design_cost', { precision: 10, scale: 2 }),
+    productionCost: numeric('production_cost', { precision: 10, scale: 2 }),
+    // The lab's notes and reference images stay hidden from the centre unless Iconic shares them
+    sharedNotes: boolean('shared_notes').default(false).notNull(),
+    sharedReferenceFileIds: uuid('shared_reference_file_ids').array().default(sql`'{}'::uuid[]`).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },

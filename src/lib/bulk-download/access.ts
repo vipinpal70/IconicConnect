@@ -4,7 +4,7 @@ import { db } from '@/src/db'
 import { cases } from '@/src/db/schema/case'
 import { profiles } from '@/src/db/schema/profile'
 import { createClient } from '@/src/lib/supabase/server'
-import { MAX_CASES_PER_DOWNLOAD, CLIENT_OUTPUT_VISIBLE_STATUSES } from './limits'
+import { MAX_CASES_PER_DOWNLOAD, canClientDownloadOutput } from './limits'
 import type { AuthedProfile, DownloadScope, SkippedItem } from './types'
 
 const CLIENT_ROLES = new Set(['client', 'subuser'])
@@ -95,7 +95,7 @@ export async function loadDownloadableCases(
     }
     if (
       scope === 'client_output' &&
-      !(CLIENT_OUTPUT_VISIBLE_STATUSES as readonly string[]).includes(row.status)
+      !canClientDownloadOutput(row.serviceType, row.status)
     ) {
       skipped.push({ caseId: id, caseNumber: row.caseNumber, reason: 'Output not available yet' })
       continue

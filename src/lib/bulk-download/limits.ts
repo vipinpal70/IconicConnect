@@ -1,11 +1,14 @@
 import { connection } from '@/src/lib/queue/client'
+import { isDesignReleasedToLab, isMilled } from '@/src/lib/case-rules'
 
 export const MAX_CASES_PER_DOWNLOAD = 20
 export const MAX_TOTAL_BYTES = (Number(process.env.BULK_DOWNLOAD_MAX_BYTES) || 10 * 1024 * 1024 * 1024)
 export const MAX_CONCURRENT_DOWNLOADS_PER_USER = 2
 
-// Statuses in which a client may see/download design deliverables.
-export const CLIENT_OUTPUT_VISIBLE_STATUSES = ['submitted_to_client', 'approved'] as const
+// Statuses in which a client may download the design of a Design Only case. Milled cases: after delivery.
+const CLIENT_OUTPUT_VISIBLE_STATUSES = ['submitted_to_client', 'approved']
+export const canClientDownloadOutput = (serviceType: string, status: string) =>
+  isMilled(serviceType) ? isDesignReleasedToLab(serviceType, status) : CLIENT_OUTPUT_VISIBLE_STATUSES.includes(status)
 
 // Short TTL, refreshed after every file: a crashed/restarted process frees the user within minutes.
 const SLOT_TTL_SECONDS = 15 * 60

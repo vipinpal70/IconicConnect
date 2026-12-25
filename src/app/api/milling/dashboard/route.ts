@@ -2,10 +2,10 @@ import { NextResponse } from 'next/server'
 import { and, eq, isNotNull, or } from 'drizzle-orm'
 import { db } from '@/src/db'
 import { cases } from '@/src/db/schema/case'
-import { millingCaseAssignments, millingServiceCatalog, millingStatusEnum } from '@/src/db/schema/milling'
+import { millingCaseAssignments, millingStatusEnum } from '@/src/db/schema/milling'
 import { requireMillingUser } from '@/src/lib/milling/portal-guard'
 import { toMillingCaseView } from '@/src/lib/milling/case-view'
-import { resolveCaseSubCategory } from '@/src/lib/pricing'
+import { getCapacity } from '@/src/lib/milling/capacity'
 
 // Design-leg statuses still actionable by the centre (not yet submitted to
 // QC) and production-leg statuses still actionable (not yet dispatched) —
@@ -22,7 +22,7 @@ export async function GET() {
   try {
     const { millingCenterId } = auth
 
-    const [productionAssignments, designAssignments, ownAssignments, catalogWithCap] = await Promise.all([
+    const [productionAssignments, designAssignments, ownAssignments, capacity] = await Promise.all([
       db
         .select({
           millingStatus: millingCaseAssignments.millingStatus,
@@ -60,10 +60,7 @@ export async function GET() {
             eq(millingCaseAssignments.productionCenterId, millingCenterId)
           )
         ),
-      db
-        .select()
-        .from(millingServiceCatalog)
-        .where(and(eq(millingServiceCatalog.millingCenterId, millingCenterId), isNotNull(millingServiceCatalog.monthlyCapacity))),
+      getCapacity([millingCenterId]).then((all) => all.get(millingCenterId) ?? null),
     ])
 
     const buckets: Record<string, number> = {}
@@ -111,28 +108,6 @@ export async function GET() {
       if (!a.dueDate) return 1
       if (!b.dueDate) return -1
       return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()
-    })
-
-    // Capacity-at-a-glance — visibility only, never a block (matches the
-    // "no hard capacity gate anywhere" behavior already noted in
-    // routing-engine.ts). Counts, per catalog line with a cap set, how many
-    // of this centre's own cases (either leg, matching that line's flow)
-    // were assigned to it this calendar month.
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
-    const capacity = catalogWithCap.map((row) => {
-      const used = ownAssignments.filter((a) => {
-        if (a.serviceType !== row.serviceType || a.category !== row.category) return false
-        if (resolveCaseSubCategory(a.category ?? '', a.subTypeData) !== row.subCategory) return false
-        const assignedAt =
-          a.designCenterId === millingCenterId ? a.designAssignedAt : a.productionCenterId === millingCenterId ? a.productionAssignedAt : null
-        return Boolean(assignedAt && assignedAt >= monthStart)
-      }).length
-      return {
-        category: row.category,
-        subCategory: row.subCategory,
-        used,
-        cap: row.monthlyCapacity as number,
-      }
     })
 
     return NextResponse.json({

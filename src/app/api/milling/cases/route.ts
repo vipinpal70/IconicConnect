@@ -65,6 +65,10 @@ export async function GET(req: NextRequest) {
           carrier: a.carrier,
           trackingNumber: a.trackingNumber,
           shipmentEta: a.shipmentEta,
+          // The centre still has to accept or refuse this job
+          needsAnswer: queue === 'design'
+            ? caseRecord.status === 'allocated_to_designer' && !a.designAcceptedAt
+            : caseRecord.status === 'ready_for_milling' && !a.productionAcceptedAt,
           assignedAt: queue === 'design' ? a.designAssignedAt : a.productionAssignedAt,
         }
       })

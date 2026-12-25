@@ -6,7 +6,8 @@ import { profiles } from '@/src/db/schema/profile'
 import { millingCaseAssignments, millingCenters } from '@/src/db/schema/milling'
 import { requireStaffRole } from '@/src/lib/milling/admin-guard'
 import { getEligibleCenters } from '@/src/lib/milling/eligibility'
-import { assignDesignCentre, withdrawDesignCentreToInternal } from '@/src/lib/milling/assignment'
+import { assignDesignCentre, assignmentErrorResponse, withdrawDesignCentreToInternal } from '@/src/lib/milling/assignment'
+import { readSharing, sharingOptions } from '@/src/lib/milling/sharing'
 import { logActivity } from '@/src/lib/activity-log'
 import { invalidateCasesCache, deleteCachedData } from '@/src/lib/redis-cache'
 
@@ -14,21 +15,6 @@ import { invalidateCasesCache, deleteCachedData } from '@/src/lib/redis-cache'
 // §6.1. Unlike production assignment, a designer cannot self-serve this
 // (there's no partner-centre equivalent of designer self-allocation).
 const ASSIGN_ROLES = ['admin', 'qc']
-
-// Statuses from which the design leg may be (re-)assigned/withdrawn. Mirrors
-// the internal-designer re-allocation eligibility already used by the qc
-// branch of PUT /api/cases/[id] (route.ts's `allocated_to_designer` target
-// list: scan_received/scan_verified/client_feedback/client_reject/on_hold).
-// 'in_progress'/'internal_qc' are deliberately excluded — case-flow-update-plan.md
-// §13.1 #4: once the centre has started, the case must go On Hold first.
-const DESIGN_ASSIGNABLE_STATUSES = [
-  'scan_received',
-  'scan_verified',
-  'allocated_to_designer',
-  'on_hold',
-  'client_feedback',
-  'client_reject',
-]
 
 async function getDesignableCase(id: string) {
   const [caseRecord] = await db.select().from(cases).where(eq(cases.id, id)).limit(1)
@@ -56,23 +42,29 @@ export async function GET(
         designCenterName: millingCenters.name,
         autoAdvanceToMilling: millingCaseAssignments.autoAdvanceToMilling,
         designAssignedAt: millingCaseAssignments.designAssignedAt,
+        designAcceptedAt: millingCaseAssignments.designAcceptedAt,
+        sharedNotes: millingCaseAssignments.sharedNotes,
+        sharedReferenceFileIds: millingCaseAssignments.sharedReferenceFileIds,
       })
       .from(millingCaseAssignments)
       .leftJoin(millingCenters, eq(millingCenters.id, millingCaseAssignments.designCenterId))
       .where(eq(millingCaseAssignments.caseId, id))
       .limit(1)
 
-    const eligibleCenters = await getEligibleCenters({
-      category: caseRecord.category ?? '',
-      subTypeData: caseRecord.subTypeData,
-      serviceType: caseRecord.serviceType,
-    })
+    const forCase = { category: caseRecord.category, subTypeData: caseRecord.subTypeData, serviceType: caseRecord.serviceType }
+    const [designers, millers, sharing] = await Promise.all([
+      getEligibleCenters({ ...forCase, leg: 'design' }),
+      caseRecord.serviceType === 'design_milling' ? getEligibleCenters({ ...forCase, leg: 'milling' }) : [],
+      sharingOptions(caseRecord),
+    ])
+    const eligibleCenters = designers.map((c) => ({ ...c, canMill: millers.some((m) => m.id === c.id) }))
 
     return NextResponse.json({
       data: {
         assignment: assignment?.designCenterId ? assignment : null,
         eligibleCenters,
         canAutoAdvance: caseRecord.serviceType === 'design_milling',
+        sharing: { ...sharing, notes: assignment?.sharedNotes ?? false, fileIds: assignment?.sharedReferenceFileIds ?? [] },
       },
     })
   } catch (error) {
@@ -95,13 +87,6 @@ export async function POST(
       return NextResponse.json({ error: 'Design Only or Design + Milling case not found' }, { status: 404 })
     }
 
-    if (!DESIGN_ASSIGNABLE_STATUSES.includes(caseRecord.status)) {
-      return NextResponse.json(
-        { error: 'Cannot reassign the design partner after work has started — place the case On Hold first' },
-        { status: 400 }
-      )
-    }
-
     const body = await req.json()
     const { centerId, qcId, autoAdvanceToMilling, notes } = body
 
@@ -120,14 +105,16 @@ export async function POST(
       return NextResponse.json({ error: 'Milling centre not found or inactive' }, { status: 404 })
     }
 
-    const eligibleCenters = await getEligibleCenters({
-      category: caseRecord.category ?? '',
-      subTypeData: caseRecord.subTypeData,
-      serviceType: caseRecord.serviceType,
-    })
-    if (!eligibleCenters.some((c) => c.id === centerId)) {
+    const forCase = { category: caseRecord.category, subTypeData: caseRecord.subTypeData, serviceType: caseRecord.serviceType }
+    const [design, milling] = await Promise.all([
+      getEligibleCenters({ ...forCase, leg: 'design' }).then((all) => all.find((c) => c.id === centerId)),
+      autoAdvanceToMilling
+        ? getEligibleCenters({ ...forCase, leg: 'milling', designCenterId: centerId }).then((all) => all.find((c) => c.id === centerId))
+        : undefined,
+    ])
+    if (!design || (autoAdvanceToMilling && !milling)) {
       return NextResponse.json(
-        { error: 'This centre has not enabled or priced this restoration under this flow' },
+        { error: `This centre has not enabled or priced this restoration for ${design ? 'milling' : 'design'}` },
         { status: 400 }
       )
     }
@@ -143,7 +130,13 @@ export async function POST(
       qcId,
       autoAdvanceToMilling: Boolean(autoAdvanceToMilling),
       actorId: auth.profile.id,
-      notes: typeof notes === 'string' ? notes : null,
+      notes: typeof notes === 'string' && notes.trim() ? notes.trim() : null,
+      designCost: design.cost,
+      // One price for both parts: what the design doesn't already cover
+      productionCost: milling
+        ? milling.pricedAs === 'design_milling' ? Math.max(milling.cost - design.cost, 0) : milling.cost
+        : null,
+      ...(await readSharing(id, body)),
     })
 
     await invalidateCasesCache(caseRecord.clientId, id).catch(() => {})
@@ -164,6 +157,8 @@ export async function POST(
     const [updatedCase] = await db.select().from(cases).where(eq(cases.id, id)).limit(1)
     return NextResponse.json({ data: updatedCase })
   } catch (error) {
+    const known = assignmentErrorResponse(error)
+    if (known) return known
     console.error('[cases/[id]/design-assign POST]', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
@@ -181,13 +176,6 @@ export async function DELETE(
     const caseRecord = await getDesignableCase(id)
     if (!caseRecord) {
       return NextResponse.json({ error: 'Design Only or Design + Milling case not found' }, { status: 404 })
-    }
-
-    if (!DESIGN_ASSIGNABLE_STATUSES.includes(caseRecord.status)) {
-      return NextResponse.json(
-        { error: 'Cannot withdraw the design partner after work has started — place the case On Hold first' },
-        { status: 400 }
-      )
     }
 
     const body = await req.json().catch(() => ({}))
@@ -225,6 +213,8 @@ export async function DELETE(
     const [updatedCase] = await db.select().from(cases).where(eq(cases.id, id)).limit(1)
     return NextResponse.json({ data: updatedCase })
   } catch (error) {
+    const known = assignmentErrorResponse(error)
+    if (known) return known
     console.error('[cases/[id]/design-assign DELETE]', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

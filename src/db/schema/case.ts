@@ -9,7 +9,10 @@ import {
   bigint,
   jsonb,
   boolean,
+  date,
+  smallint,
   index,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import { profiles } from './profile'
@@ -166,6 +169,18 @@ export type CaseTimelineEvent = {
   // shipment detail to the dental lab. Defaults to `label` when absent.
   clientLabel?: string
   clientHidden?: boolean
+  // Shown to the lab instead of `actor`: it never learns that a milling centre works on its case
+  clientActor?: string
+}
+
+export type ShipTo = {
+  name: string
+  phone: string
+  address: string
+  city: string
+  state: string
+  postalCode: string
+  country: string
 }
 
 export const cases = pgTable('cases', {
@@ -218,6 +233,12 @@ export const cases = pgTable('cases', {
   preferredTeethLibrary: varchar('preferred_teeth_library', { length: 50 }).default('default').notNull(),
   teethLibraryFileUrl: text('teeth_library_file_url'),
   teethLibraryFileName: varchar('teeth_library_file_name', { length: 255 }),
+  // Share of the price to bill: null = the normal rule, 0 = free remake or cancelled without charge
+  chargePercent: smallint('charge_percent'),
+  remakeOfId: uuid('remake_of_id').references((): AnyPgColumn => cases.id, { onDelete: 'set null' }),
+  remakeReason: text('remake_reason'),
+  neededBy: date('needed_by'), // the lab's wish; dueDate is what we expect
+  shipTo: jsonb('ship_to').$type<ShipTo>(), // null = the address in the lab's profile
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 }, (table) => ({

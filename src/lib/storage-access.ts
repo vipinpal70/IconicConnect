@@ -39,16 +39,21 @@ export function proxyUrlForKey(key: string): string {
   return `/api/cases/files?labName=${encodeURIComponent(labName)}&fileName=${encodeURIComponent(fileName)}`
 }
 
+/** 'withheld' until a milled case is delivered: only then the lab gets its design (see case-rules.ts). */
+const designKind = (table: 'c', kind: 'output' | 'preview') => sql.raw(
+  `CASE WHEN ${table}.service_type <> 'design_only' AND ${table}.status <> 'delivered' THEN 'withheld' ELSE '${kind}' END`,
+)
+
 /** Every record of this key, of any lab and kind. Each lookup is an equality on a hash index (migration 0060). */
 export async function keyRecords(key: string): Promise<KeyRecord[]> {
   const url = proxyUrlForKey(key)
   const rows = await db.execute<{ client_id: string; kind: string }>(sql`
     SELECT c.client_id, 'scan' AS kind FROM case_files f JOIN cases c ON c.id = f.case_id WHERE f.file_url = ${url}
-    UNION SELECT c.client_id, 'preview' FROM case_preview_files f JOIN cases c ON c.id = f.case_id WHERE f.file_url = ${url}
+    UNION SELECT c.client_id, ${designKind('c', 'preview')} FROM case_preview_files f JOIN cases c ON c.id = f.case_id WHERE f.file_url = ${url}
     UNION SELECT c.client_id, 'reference' FROM case_reference_files f JOIN cases c ON c.id = f.case_id WHERE f.file_url = ${url}
     UNION SELECT c.client_id, 'hold' FROM case_hold_files f JOIN cases c ON c.id = f.case_id WHERE f.file_url = ${url}
-    UNION SELECT client_id, 'output' FROM cases WHERE output_file = ${url}
-    UNION SELECT client_id, 'preview' FROM cases WHERE preview_file = ${url}
+    UNION SELECT c.client_id, ${designKind('c', 'output')} FROM cases c WHERE output_file = ${url}
+    UNION SELECT c.client_id, ${designKind('c', 'preview')} FROM cases c WHERE preview_file = ${url}
     UNION SELECT client_id, 'teeth_library' FROM cases WHERE teeth_library_file_url = ${url}
     UNION SELECT c.client_id, 'chat' FROM chat_messages m JOIN cases c ON c.id = m.case_id WHERE m.file_url = ${url}
   `)
@@ -58,6 +63,8 @@ export async function keyRecords(key: string): Promise<KeyRecord[]> {
 export async function labCanUseKey(lab: StorageLab, key: string): Promise<boolean> {
   if (!isCaseFileKey(key)) return false
   const records = await keyRecords(key)
+  // The design of a remake may be the released one of the first case, so another record can still allow it
+  if (records.length > 0 && records.every((r) => r.kind === 'withheld' || r.kind === 'chat') && records.some((r) => r.kind === 'withheld')) return false
 
   let folderIsAnotherLabs = false
   if (records.length > 0 && !key.startsWith(`${storageFolder(lab)}/`)) {
@@ -73,8 +80,8 @@ export async function labCanUseKey(lab: StorageLab, key: string): Promise<boolea
 
 /**
  * A milling centre may read a file only when it is one of the files its case page shows (the case's
- * scans and milling uploads, preview files, output and preview), on a case assigned to the centre for
- * design or production. Chat, reference, hold and teeth-library files stay with the lab and staff.
+ * scans and milling uploads, preview files, output and preview, and the reference images Iconic shared), on a
+ * case assigned to the centre for design or production. Everything else stays with the lab and staff.
  */
 export async function millingCanUseKey(millingCenterId: string, key: string): Promise<boolean> {
   if (!isCaseFileKey(key)) return false
@@ -87,6 +94,7 @@ export async function millingCanUseKey(millingCenterId: string, key: string): Pr
         UNION SELECT case_id FROM case_preview_files WHERE file_url = ${url}
         UNION SELECT id FROM cases WHERE output_file = ${url}
         UNION SELECT id FROM cases WHERE preview_file = ${url}
+        UNION SELECT case_id FROM case_reference_files WHERE file_url = ${url} AND id = ANY(a.shared_reference_file_ids)
       )
     LIMIT 1
   `)

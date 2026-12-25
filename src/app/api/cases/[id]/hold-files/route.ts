@@ -3,6 +3,7 @@ import { db } from '@/src/db';
 import { cases, caseHoldFiles } from '@/src/db/schema/case';
 import { profiles } from '@/src/db/schema/profile';
 import { createClient } from '@/src/lib/supabase/server';
+import { denyMillingPortal } from '@/src/lib/case-access';
 import { eq, desc } from 'drizzle-orm';
 
 function getErrorMessage(error: unknown) {
@@ -34,6 +35,8 @@ export async function GET(
     if (!profile) {
       return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
     }
+    const millingDenied = denyMillingPortal(profile);
+    if (millingDenied) return millingDenied;
 
     const caseRecord = await db.select().from(cases).where(eq(cases.id, id)).limit(1).then(res => res[0]);
 

@@ -139,6 +139,7 @@ export async function invalidateCasesCache(
         deleteKeysByPattern(`cases:list:client:${clientId}:*`),
         deleteKeysByPattern('cases:list:admin:*'),   // admin view must also refresh
         deleteKeysByPattern(`analytics:client:${clientId}:*`),
+        deleteKeysByPattern(`billing:client:${clientId}:*`), // a case that became billable must be offered at once
       ]);
     } else {
       await connection.del(...keysToDelete);

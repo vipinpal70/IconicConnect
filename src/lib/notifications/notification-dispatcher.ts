@@ -184,20 +184,11 @@ export async function notifyTutorialCreated(input: {
   }))
 }
 
-/**
- * Notifies a Design+Milling centre's own staff (milling_admin/milling_production
- * at that centre) about a design-leg assignment event — case-flow-update-plan.md
- * §6.2/§12.1. There is no single "targetUserId" for a centre — every active
- * user at it gets the notification, the same fan-out pattern
- * resolveActiveProfileIds already uses for role-wide notifications, just
- * additionally scoped to millingCenterId.
- */
-export async function notifyDesignCentre(
-  millingCenterId: string,
-  caseId: string,
-  event: 'assigned' | 'withdrawn' | 'revision_requested' | 'resumed',
-  actorUserId: string
-) {
+export type CentreEvent =
+  | 'design_assigned' | 'milling_assigned' | 'milling_ready' | 'withdrawn' | 'cancelled' | 'on_hold' | 'revision_requested' | 'resumed'
+
+/** Tells everyone active at a milling centre (admins and production) about one of its cases. */
+export async function notifyCentre(millingCenterId: string, caseId: string, event: CentreEvent, actorUserId: string) {
   const [caseRecord] = await db.select().from(cases).where(eq(cases.id, caseId)).limit(1)
   if (!caseRecord) return
 
@@ -214,36 +205,79 @@ export async function notifyDesignCentre(
     )
     .then((rows) => rows.map((r) => r.id))
 
-  const copy = {
-    assigned: {
+  const number = caseRecord.caseNumber
+  const copy: Record<CentreEvent, { type: NotificationType; title: string; message: string }> = {
+    design_assigned: {
       type: NotificationType.CASE_ASSIGNED,
-      title: `New design assignment: ${caseRecord.caseNumber}`,
-      message: `Case ${caseRecord.caseNumber} has been assigned to your centre for design.${
-        caseRecord.status === 'on_hold' ? ' It is On Hold, so please wait for the hold to be released before starting.' : ''
-      }`,
+      title: `New design job: ${number}`,
+      message: caseRecord.status === 'on_hold'
+        ? `Case ${number} has been given to your centre for design. It is On Hold, so please wait for the hold to be released before starting.`
+        : `Case ${number} has been given to your centre for design. Please accept or refuse it.`,
+    },
+    milling_assigned: {
+      type: NotificationType.CASE_ASSIGNED,
+      title: `New milling job: ${number}`,
+      message: `Case ${number} has been given to your centre for milling. Please accept or refuse it.`,
+    },
+    milling_ready: {
+      type: NotificationType.CASE_STATUS_CHANGED,
+      title: `Ready for milling: ${number}`,
+      message: `Your design for case ${number} was approved. You can start milling.`,
     },
     resumed: {
       type: NotificationType.CASE_STATUS_CHANGED,
-      title: `Hold released: ${caseRecord.caseNumber}`,
-      message: `Case ${caseRecord.caseNumber} is no longer On Hold. You can start the design.`,
+      title: `Hold released: ${number}`,
+      message: `Case ${number} is no longer On Hold. You can continue.`,
     },
     withdrawn: {
       type: NotificationType.CASE_STATUS_CHANGED,
-      title: `Design assignment withdrawn: ${caseRecord.caseNumber}`,
-      message: `Case ${caseRecord.caseNumber} has been reassigned and removed from your queue.`,
+      title: `Case withdrawn: ${number}`,
+      message: `Case ${number} is no longer with your centre. Please stop any work on it.`,
+    },
+    on_hold: {
+      type: NotificationType.CASE_HOLD,
+      title: `Case on hold: ${number}`,
+      message: `Case ${number} has been put On Hold. Please stop work on it until the hold is released.`,
+    },
+    cancelled: {
+      type: NotificationType.CASE_CANCEL,
+      title: `Case cancelled: ${number}`,
+      message: `Case ${number} has been cancelled. Please stop any work on it.`,
     },
     revision_requested: {
       type: NotificationType.CASE_REJECTED,
-      title: `Revision requested: ${caseRecord.caseNumber}`,
-      message: `Case ${caseRecord.caseNumber} was sent back by Internal QC — please review and resubmit.`,
+      title: `Revision requested: ${number}`,
+      message: `Case ${number} was sent back by Internal QC. Please review and resubmit.`,
     },
-  }[event]
+  }
 
   return dispatchToUserIds(centreUserIds, () => ({
-    ...copy,
+    ...copy[event],
     actorUserId,
-    link: `/milling/cases/${caseId}`,
-    metadata: { caseId, caseNumber: caseRecord.caseNumber },
+    link: event === 'withdrawn' ? '/milling/cases' : `/milling/cases/${caseId}`,
+    metadata: { caseId, caseNumber: number },
+  }))
+}
+
+/** Tells every admin and the case's QC lead (every QC when it has none) that a case needs them. */
+export async function notifyIconicTeam(input: {
+  caseId: string
+  qcId: string | null
+  actorUserId: string
+  title: string
+  message: string
+}) {
+  const [adminIds, qcIds] = await Promise.all([
+    resolveActiveProfileIds(['admin']),
+    input.qcId ? [input.qcId] : resolveActiveProfileIds(['qc']),
+  ])
+  return dispatchToUserIds([...adminIds, ...qcIds], (targetUserId) => ({
+    type: NotificationType.CASE_STATUS_CHANGED,
+    actorUserId: input.actorUserId,
+    title: input.title,
+    message: input.message,
+    link: adminIds.includes(targetUserId) ? `/admin/cases/${input.caseId}` : `/cases/${input.caseId}`,
+    metadata: { caseId: input.caseId },
   }))
 }
 

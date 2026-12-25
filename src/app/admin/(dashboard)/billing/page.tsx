@@ -53,7 +53,9 @@ interface CandidateCase {
   status: string
   createdAt: string
   price: number
-  serviceType?: "design_only" | "design_milling"
+  billable: boolean
+  chargePercent: number | null
+  serviceType?: "design_only" | "design_milling" | "milling_only"
   scanFileName: string | null
 }
 
@@ -204,7 +206,7 @@ export default function BillingPage() {
       .then(r => r.json())
       .then(data => {
         const eligible: CandidateCase[] = (data.cases ?? []).filter(
-          (c: CandidateCase) => c.status === "approved" || c.status === "delivered"
+          (c: CandidateCase) => c.billable
         )
         setCandidateCases(eligible)
         setSelectedCaseIds(new Set(eligible.map(c => c.id)))

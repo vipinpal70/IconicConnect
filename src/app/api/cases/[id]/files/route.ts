@@ -3,7 +3,8 @@ import { db } from '@/src/db';
 import { cases, caseFiles } from '@/src/db/schema/case';
 import { profiles } from '@/src/db/schema/profile';
 import { createClient } from '@/src/lib/supabase/server';
-import { eq } from 'drizzle-orm';
+import { denyMillingPortal, isLabRole } from '@/src/lib/case-access';
+import { eq, getTableColumns } from 'drizzle-orm';
 import { putLabFile } from '@/src/lib/r2-put';
 import { uploadStorageName } from '@/src/lib/case-file-keys';
 import { storageFolder } from '@/src/lib/security/storage-rules';
@@ -33,6 +34,8 @@ export async function POST(
     if (!profile) {
       return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
     }
+    const millingDenied = denyMillingPortal(profile);
+    if (millingDenied) return millingDenied;
 
     const caseRecord = await db.select().from(cases).where(eq(cases.id, id)).limit(1).then(res => res[0]);
 
@@ -120,6 +123,8 @@ export async function GET(
     if (!profile) {
       return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
     }
+    const millingDenied = denyMillingPortal(profile);
+    if (millingDenied) return millingDenied;
 
     const caseRecord = await db.select().from(cases).where(eq(cases.id, id)).limit(1).then(res => res[0]);
 
@@ -133,7 +138,13 @@ export async function GET(
       return NextResponse.json({ error: 'Forbidden: You can only view files for cases from your lab' }, { status: 403 });
     }
 
-    const files = await db.select().from(caseFiles).where(eq(caseFiles.caseId, id));
+    const rows = await db
+      .select({ file: getTableColumns(caseFiles), uploaderType: profiles.userType })
+      .from(caseFiles)
+      .leftJoin(profiles, eq(profiles.id, caseFiles.uploadedBy))
+      .where(eq(caseFiles.caseId, id));
+    // A lab doesn't see what a milling centre uploaded: it isn't told that a centre works on its case
+    const files = rows.filter((r) => !isLabRole(profile.role) || r.uploaderType !== 'milling_portal').map((r) => r.file);
 
     return NextResponse.json({ data: files });
   } catch (error: unknown) {

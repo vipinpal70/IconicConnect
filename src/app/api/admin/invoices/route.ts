@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/src/db'
+import { cases } from '@/src/db/schema/case'
 import { invoices } from '@/src/db/schema/invoice'
 import { profiles } from '@/src/db/schema/profile'
-import { eq, desc } from 'drizzle-orm'
+import { eq, desc, inArray } from 'drizzle-orm'
 import { createClient } from '@/src/lib/supabase/server'
 import {
   buildInvoiceItems,
@@ -13,6 +14,7 @@ import {
 } from '@/src/lib/invoice'
 import type { AdjustmentType } from '@/src/db/schema/invoice'
 import { getCachedData, setCachedData, invalidateInvoiceCache } from '@/src/lib/redis-cache'
+import { isBillable } from '@/src/lib/case-rules'
 import { logActivity } from '@/src/lib/activity-log'
 import { lightLabBadge, lightStaffBadge } from '@/src/lib/live/publish'
 
@@ -105,6 +107,16 @@ export async function POST(req: NextRequest) {
     // Verify client exists
     const [client] = await db.select().from(profiles).where(eq(profiles.id, clientId)).limit(1)
     if (!client) return NextResponse.json({ error: 'Client not found' }, { status: 404 })
+
+    const selected = await db.select().from(cases).where(inArray(cases.id, caseIds))
+    const notBillable = selected.filter((c) => c.clientId !== clientId || !isBillable(c))
+    if (selected.length !== new Set(caseIds).size || notBillable.length) {
+      return NextResponse.json({
+        error: notBillable.length
+          ? `Not ready to bill: ${notBillable.map((c) => c.caseNumber).join(', ')}. Design Only cases are billed once approved, milled cases once delivered, and cancelled cases only with a charge.`
+          : 'Some of the selected cases no longer exist',
+      }, { status: 400 })
+    }
 
     // Build aggregated line items
     const { items, subtotal } = await buildInvoiceItems(clientId, caseIds)

@@ -1,9 +1,10 @@
 import { db } from '@/src/db'
-import { cases } from '@/src/db/schema/case'
+import { cases, type Case } from '@/src/db/schema/case'
 import { invoices } from '@/src/db/schema/invoice'
 import { serviceCatalog, clientPriceList } from '@/src/db/schema/price-list'
 import { profiles } from '@/src/db/schema/profile'
 import { mapCaseToPricingInput } from '@/src/lib/pricing'
+import { chargeShare } from '@/src/lib/case-rules'
 import { hasModelAddOn } from '@/src/lib/case-hierarchy'
 import { eq, and, inArray, like, desc } from 'drizzle-orm'
 import type { InvoiceLineItem, AdjustmentType } from '@/src/db/schema/invoice'
@@ -53,7 +54,7 @@ export async function generateInvoiceNumber(): Promise<string> {
 
 // ── Unit count extraction from subTypeData ──────────────────────────────────
 
-function extractUnitCount(unitType: 'per_tooth' | 'per_arch', subTypeData: any): number {
+export function extractUnitCount(unitType: 'per_tooth' | 'per_arch', subTypeData: any): number {
   if (unitType === 'per_tooth') {
     const teeth = subTypeData?.teeth
     if (Array.isArray(teeth) && teeth.length > 0) return teeth.length
@@ -119,6 +120,37 @@ export async function buildInvoiceItems(
     .from(cases)
     .where(inArray(cases.id, caseIds))
 
+  // Cancelled cases billed for a part of the price, and free remakes, get lines of their own
+  const byCharge = new Map<string, Case[]>()
+  for (const c of selectedCases) {
+    const suffix = chargeSuffix(c)
+    byCharge.set(suffix, [...(byCharge.get(suffix) ?? []), c])
+  }
+  const items: InvoiceLineItem[] = []
+  for (const [suffix, group] of [...byCharge].sort(([a], [b]) => a.localeCompare(b))) {
+    const share = chargeShare(group[0])
+    for (const item of await buildFullPriceItems(clientId, group)) {
+      const unitPrice = share === 1 ? item.unitPrice : parseFloat((item.unitPrice * share).toFixed(2))
+      items.push({
+        ...item,
+        sno: items.length + 1,
+        description: item.description + suffix,
+        unitPrice,
+        totalPrice: share === 1 ? item.totalPrice : parseFloat((item.qty * unitPrice).toFixed(2)),
+      })
+    }
+  }
+  return { items, subtotal: parseFloat(items.reduce((sum, i) => sum + i.totalPrice, 0).toFixed(2)) }
+}
+
+function chargeSuffix(c: Pick<Case, 'status' | 'chargePercent'>): string {
+  const percent = Math.round(chargeShare(c) * 100)
+  if (c.status === 'cancelled') return percent === 100 ? ' (cancelled)' : ` (cancelled, ${percent}% of the price)`
+  if (percent === 100) return ''
+  return percent === 0 ? ' (free remake)' : ` (${percent}% of the price)`
+}
+
+async function buildFullPriceItems(clientId: string, selectedCases: Case[]): Promise<InvoiceLineItem[]> {
   // Group cases by normalized category + subCategory + serviceType — a
   // Design Only and a Design + Milling case of the same restoration price
   // differently, so they can never share a line item.
@@ -260,13 +292,11 @@ export async function buildInvoiceItems(
 
   // Resolve prices and build line items
   const items: InvoiceLineItem[] = []
-  let subtotal = 0
   let sno = 1
 
   for (const group of groupMap.values()) {
     const unitPrice = await getUnitPrice(clientId, group.category, group.subCategory, group.serviceType)
     const totalPrice = parseFloat((group.totalUnits * unitPrice).toFixed(2))
-    subtotal += totalPrice
 
     items.push({
       sno: sno++,
@@ -287,7 +317,6 @@ export async function buildInvoiceItems(
   for (const { subCategory, serviceType, count } of modelCaseTypeCounts.values()) {
     const unitPrice = await getUnitPrice(clientId, '3D Model', subCategory, serviceType)
     const totalPrice = parseFloat((count * unitPrice).toFixed(2))
-    subtotal += totalPrice
     items.push({
       sno: sno++,
       description: `3D Model - ${subCategory}${serviceTypeSuffix(serviceType)}`,
@@ -304,7 +333,6 @@ export async function buildInvoiceItems(
     if (teethCount <= 0) continue
     const unitPrice = await getUnitPrice(clientId, '3D Model', 'Die', serviceType)
     const totalPrice = parseFloat((teethCount * unitPrice).toFixed(2))
-    subtotal += totalPrice
     items.push({
       sno: sno++,
       description: `3D Model - Die${serviceTypeSuffix(serviceType)}`,
@@ -320,7 +348,6 @@ export async function buildInvoiceItems(
   for (const [serviceType, count] of modelArticulatorCountByServiceType) {
     const unitPrice = await getUnitPrice(clientId, '3D Model', 'Articulator', serviceType)
     const totalPrice = parseFloat((count * unitPrice).toFixed(2))
-    subtotal += totalPrice
     items.push({
       sno: sno++,
       description: `3D Model - Articulator${serviceTypeSuffix(serviceType)}`,
@@ -336,7 +363,6 @@ export async function buildInvoiceItems(
   for (const [serviceType, count] of modelDrainHolesCountByServiceType) {
     const unitPrice = await getUnitPrice(clientId, '3D Model', 'Drain Holes', serviceType)
     const totalPrice = parseFloat((count * unitPrice).toFixed(2))
-    subtotal += totalPrice
     items.push({
       sno: sno++,
       description: `3D Model - Drain Holes${serviceTypeSuffix(serviceType)}`,
@@ -361,7 +387,6 @@ export async function buildInvoiceItems(
   for (const [serviceType, modelCount] of modelCountByServiceType) {
     const modelUnitPrice = await getUnitPrice(clientId, 'Model', '3D Model', serviceType)
     const modelTotalPrice = parseFloat((modelCount * modelUnitPrice).toFixed(2))
-    subtotal += modelTotalPrice
     items.push({
       sno: sno++,
       description: `Model - 3D Model${serviceTypeSuffix(serviceType)}`,
@@ -374,7 +399,7 @@ export async function buildInvoiceItems(
     })
   }
 
-  return { items, subtotal: parseFloat(subtotal.toFixed(2)) }
+  return items
 }
 
 // ── Full invoice row with joined client profile ──────────────────────────────
