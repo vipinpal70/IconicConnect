@@ -54,6 +54,10 @@ describe.runIf(process.env.SUPPORT_DB_TEST === '1')('case workflows (database)',
   const centreCase = await import('@/src/app/api/milling/cases/[id]/route')
   const centreRoute = await import('@/src/app/api/admin/milling/centers/[id]/route')
   const invoiceRoute = await import('@/src/app/api/admin/invoices/route')
+  const memberRoute = await import('@/src/app/api/admin/members/[id]/route')
+  const signUpRoute = await import('@/src/app/api/sign-up/route')
+  const catalogRoute = await import('@/src/app/api/admin/service-catalog/route')
+  const { getPriceListForClient, setClientEnabledServiceTypes } = await import('@/src/lib/price-list')
   const billingRoute = await import('@/src/app/api/billing/clients/[clientId]/route')
 
   const tag = crypto.randomUUID().slice(0, 8)
@@ -349,6 +353,65 @@ describe.runIf(process.env.SUPPORT_DB_TEST === '1')('case workflows (database)',
     expect(told('admin')).toHaveLength(1)
     expect(told('qc')).toHaveLength(1)
     expect((await row(id)).status).toBe('ready_for_milling')
+  })
+
+  it('keeps what a lab adds for milling: details, needed-by date and address', async () => {
+    const { getServiceCatalog } = await import('@/src/lib/price-list')
+    expect(await getServiceCatalog('milling_only')).toEqual([]) // off until Admin prices it
+    const { serviceCatalog } = await import('@/src/db/schema/price-list')
+    await db.update(serviceCatalog).set({ isActive: true }).where(eq(serviceCatalog.serviceType, 'milling_only'))
+    const upload = (serviceType: string, extra = {}) => call('lab', casesRoute.POST, 'POST', {}, {
+      serviceType, category: 'Crown & Bridge', uploadedFiles: [{ fileName: `${crypto.randomUUID()}.stl`, fileUrl: proxyUrlForKey(`WF Lab ${tag}/up.stl`), fileType: '', fileSize: 1 }],
+      subTypeData: { caseType: 'Crown', teeth: [11], modelRequired: 'no', milling: { material: ' Zirconia ', shade: '', other: 'x' } }, ...extra,
+    })
+    expect((await upload('milling_only', { neededBy: '2027-02-31' })).status).toBe(400)
+    const made = await ok(upload('milling_only', { neededBy: '2027-02-10', dueDate: '2030-01-01', shipTo: { address: '1 Clinic Rd', city: 'Dallas' } }))
+    const saved = await row(made.id)
+    expect(saved).toMatchObject({ neededBy: '2027-02-10', shipTo: { address: '1 Clinic Rd', city: 'Dallas' }, subTypeData: { milling: { material: 'Zirconia' } } })
+    expect(saved.dueDate!.getFullYear()).toBeLessThan(2028)
+    const plain = await row((await ok(upload('design_only', { neededBy: '2027-02-10', shipTo: { address: 'x' } }))).id)
+    expect(plain).toMatchObject({ neededBy: null, shipTo: null, dueDate: null })
+    expect(plain.subTypeData).not.toHaveProperty('milling')
+
+    await ok(put('lab', made.id, { neededBy: '', subTypeData: { ...saved.subTypeData as object, milling: { finish: 'Glazed' } } }))
+    expect(await row(made.id)).toMatchObject({ neededBy: null, subTypeData: { milling: { finish: 'Glazed' } } })
+    await db.update(cases).set({ status: 'scan_verified' }).where(eq(cases.id, made.id))
+    await ok(giveMilling('admin', made.id, 'A'))
+    expect((await job(made.id)).shipToAddress).toBe('1 Clinic Rd, Dallas')
+    expect((await put('lab', made.id, { shipTo: { address: '2 Other St' } })).status).toBe(403)
+    await ok(call('lab', memberRoute.PATCH, 'PATCH', { id: u.lab }, { address: '9 Lab Ave', city: 'Austin' }))
+    await ok(put('admin', made.id, { shipTo: null }))
+    expect((await job(made.id)).shipToAddress).toBe('9 Lab Ave, Austin')
+  })
+
+  it('signs a lab up with the services and products it chose, one approval away from working', async () => {
+    const email = `new-${tag}@example.invalid`
+    const signUp = (productCategories: string[]) => call('admin', signUpRoute.POST, 'POST', {}, {
+      email, password: 'a-long-password', fullName: 'New Lab', labName: `New ${tag}`, phone: '+91 9876543210', address: '5 Main St',
+      enabledServiceTypes: ['design_only'], productCategories,
+    })
+    expect((await signUp([])).status).toBe(400)
+    await ok(signUp(['Crown & Bridge']))
+    const [lab] = await db.select().from(profiles).where(eq(profiles.email, email))
+    expect(lab).toMatchObject({ status: 'pending', address: '5 Main St' })
+    const on = async (flow: 'design_only' | 'milling_only') =>
+      [...new Set((await getPriceListForClient(lab.id, flow)).filter((r) => r.isEnabled).map((r) => r.category))].sort()
+    expect(await on('design_only')).toEqual(['Crown & Bridge', 'Model'])
+    await setClientEnabledServiceTypes(lab.id, ['design_only', 'milling_only']) // Admin adds a service later
+    expect(await on('milling_only')).not.toContain('Dentures')
+    expect(await on('milling_only')).toContain('Crown & Bridge')
+  })
+
+  it('says how many labs keep an older price when a default price changes', async () => {
+    const [crown] = (await getPriceListForClient(u.lab, 'design_only')).filter((r) => r.subCategory === 'Crown')
+    const save = (defaultPrice: number) => call('admin', catalogRoute.PUT, 'PUT', {}, { items: [{ id: crown.catalogItemId, defaultPrice }] })
+    const { priceChanges } = (await save(crown.defaultPrice + 1)).body
+    expect(priceChanges).toMatchObject([{ subCategory: 'Crown', serviceType: 'design_only', from: crown.defaultPrice, to: crown.defaultPrice + 1, labs: { atNewPrice: 0, higher: 0 } }])
+    expect(priceChanges[0].labs.lower).toBe(priceChanges[0].labs.total)
+    expect(priceChanges[0].labs.total).toBeGreaterThanOrEqual(2)
+    expect((await getPriceListForClient(u.lab, 'design_only')).find((r) => r.subCategory === 'Crown')!.price).toBe(crown.price)
+    expect((await save(crown.defaultPrice + 1)).body.priceChanges).toEqual([])
+    await save(crown.defaultPrice)
   })
 
   it('totals what a centre charges per month', async () => {

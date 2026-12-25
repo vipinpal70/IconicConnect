@@ -18,6 +18,9 @@ import { invalidateCasesCache, getCachedData, setCachedData } from '@/src/lib/re
 import { parseCatalogServiceType, getPriceListForClient, type CatalogServiceType, type PriceListEntryFull } from '@/src/lib/price-list';
 import { getRequiredServiceSelections, isModelCategory } from '@/src/lib/case-hierarchy';
 import { labCanUseFileUrl } from '@/src/lib/storage-access';
+import { isMilled } from '@/src/lib/case-rules';
+import { cleanDay, cleanShipTo, withCleanMillingDetails } from '@/src/lib/milling/details';
+import { expectedDate } from '@/src/lib/milling/due-date';
 import { storageFolder } from '@/src/lib/security/storage-rules';
 import { putLabFile } from '@/src/lib/r2-put';
 import { uploadStorageName } from '@/src/lib/case-file-keys';
@@ -57,6 +60,9 @@ const caseListSelection = {
   deliveredTime: cases.deliveredTime,
   tat: cases.tat,
   dueDate: cases.dueDate,
+  neededBy: cases.neededBy,
+  chargePercent: cases.chargePercent,
+  remakeOfId: cases.remakeOfId,
   createdAt: cases.createdAt,
   updatedAt: cases.updatedAt,
   outputFile: cases.outputFile,
@@ -78,6 +84,9 @@ type CasePayload = {
   category?: string;
   subTypeData?: Record<string, unknown>;
   dueDate?: string;
+  // Milled cases only: the day the lab needs the product (YYYY-MM-DD) and where it goes, if not to the lab.
+  neededBy?: unknown;
+  shipTo?: unknown;
   // 3Shape XML Import only (xml-work-plan.md §9 / Q2): when true, an entry whose
   // zip name + tooth selection matches an existing ACTIVE case for this client
   // is silently skipped instead of 409-ing the whole request.
@@ -306,6 +315,11 @@ export async function POST(req: NextRequest) {
       if (!caseData.category) {
         return NextResponse.json({ error: 'Category is required.' }, { status: 400 });
       }
+      const milled = isMilled(serviceType);
+      const neededBy = milled ? cleanDay(caseData.neededBy ?? null) : null;
+      if (neededBy === undefined) {
+        return NextResponse.json({ error: 'The "needed by" date is not a valid date.' }, { status: 400 });
+      }
       const hasFile = Boolean(caseData.uploadedFile)
         || (Array.isArray(caseData.uploadedFiles) && caseData.uploadedFiles.length > 0)
         || Boolean(file);
@@ -387,7 +401,7 @@ export async function POST(req: NextRequest) {
       const seqNum = Number(seqRow?.n ?? 1)
       const caseNumber = formatCaseNumber(getCasePrefix(caseData.category ?? ''), seqNum)
 
-      const subTypeData = { ...(caseData.subTypeData ?? {}) } as Record<string, any>;
+      const subTypeData: Record<string, any> = withCleanMillingDetails(caseData.subTypeData ?? {}, milled);
       // The forms keep a "Model Required?" answer after switching to 3D Model, where the question is hidden.
       if (isModelCategory(caseData.category)) delete subTypeData.modelRequired;
 
@@ -395,7 +409,10 @@ export async function POST(req: NextRequest) {
         clientId,
         subuserId,
         caseNumber,
-        dueDate: caseData.dueDate ? new Date(caseData.dueDate) : null,
+        // A milled case gets its date from the working days of its service, not from the form
+        dueDate: expectedDate(serviceType) ?? (caseData.dueDate ? new Date(caseData.dueDate) : null),
+        neededBy,
+        shipTo: milled ? cleanShipTo(caseData.shipTo) : null,
         category: caseData.category,
         subTypeData,
         preferredTeethLibrary: caseData.preferredTeethLibrary || 'default',

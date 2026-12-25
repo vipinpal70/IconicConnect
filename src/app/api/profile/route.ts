@@ -23,6 +23,8 @@ async function withLab(profile: OwnProfile) {
       fullName: profiles.fullName,
       email: profiles.email,
       phone: profiles.phone,
+      address: profiles.address,
+      postalCode: profiles.postalCode,
       city: profiles.city,
       state: profiles.state,
       country: profiles.country,

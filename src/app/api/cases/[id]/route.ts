@@ -6,6 +6,7 @@ import { caseObjectKeys, enqueueCaseCleanup } from '@/src/lib/queue/case-cleanup
 import { profiles } from '@/src/db/schema/profile';
 import { createClient } from '@/src/lib/supabase/server';
 import { eq } from 'drizzle-orm';
+import type { ShipTo } from '@/src/db/schema/case';
 import { isValidRoleForType } from '@/src/lib/auth/role';
 import { logActivity } from '@/src/lib/activity-log';
 import { NotificationService } from '@/src/lib/notifications/notification-service';
@@ -16,8 +17,9 @@ import { canTransitionCaseStatus } from '@/src/lib/case-status-transitions';
 import { canCancelCase } from '@/src/lib/case-utils';
 import type { CaseStatus, ServiceType } from '@/src/lib/case-status-mapping';
 import { millingCaseAssignments } from '@/src/db/schema/milling';
-import { partnerToResume, releaseAssignments } from '@/src/lib/milling/assignment';
+import { buildShipTo, partnerToResume, releaseAssignments } from '@/src/lib/milling/assignment';
 import { hasMillingStarted, isInProduction, isMilled } from '@/src/lib/case-rules';
+import { cleanDay, cleanShipTo, withCleanMillingDetails } from '@/src/lib/milling/details';
 import { denyMillingPortal, timelineForClient, isLabRole, stripStaffOnlyCaseFields } from '@/src/lib/case-access';
 
 const CASE_DETAIL_TTL = 300 // 5 minutes
@@ -64,6 +66,8 @@ type CaseUpdateData = {
   outputNote?: string | null
   approvalChecklist?: string[]
   chargePercent?: number | null
+  neededBy?: string | null
+  shipTo?: ShipTo | null
   designSource?: 'internal'
 }
 
@@ -203,6 +207,22 @@ export async function PUT(
     }
     const updateData: CaseUpdateData = {};
 
+    // What a milled case adds to the editable details. Applied below, for the lab and the admin only.
+    const milled = isMilled(caseRecord.serviceType);
+    const millingFields: Pick<CaseUpdateData, 'neededBy' | 'shipTo'> = {};
+    if (milled && body.neededBy !== undefined) {
+      const neededBy = cleanDay(body.neededBy);
+      if (neededBy === undefined) {
+        return NextResponse.json({ error: 'The "needed by" date is not a valid date' }, { status: 400 });
+      }
+      millingFields.neededBy = neededBy;
+    }
+    if (milled && body.shipTo !== undefined) millingFields.shipTo = cleanShipTo(body.shipTo);
+    const editsMillingFields = Object.keys(millingFields).length > 0;
+    if (body.subTypeData && typeof body.subTypeData === 'object') {
+      body.subTypeData = withCleanMillingDetails(body.subTypeData, milled);
+    }
+
     // Flow-aware guard, layered on top of the detailed per-role logic below
     // (not a replacement for it) — catches cross-cutting rules the per-role
     // branches don't check, e.g. a milling_only case being forced into a
@@ -315,14 +335,16 @@ export async function PUT(
       if (nextClientCancelReason !== undefined) updateData.cancelReason = nextClientCancelReason;
 
       // Allow editing details only if before work starts
-      if (body.caseNumber || body.dueDate || body.category || body.subTypeData) {
+      if (body.caseNumber || body.dueDate || body.category || body.subTypeData || editsMillingFields) {
         if (!EDITABLE_STATUSES.includes(caseRecord.status as typeof EDITABLE_STATUSES[number])) {
           return NextResponse.json({ error: 'Forbidden: Cannot edit case details after work has started' }, { status: 403 });
         }
         if (body.caseNumber) updateData.caseNumber = body.caseNumber;
-        if (body.dueDate) updateData.dueDate = new Date(body.dueDate);
+        // The expected date of a milled case is calculated; the lab says when it needs the case in neededBy
+        if (body.dueDate && !milled) updateData.dueDate = new Date(body.dueDate);
         if (body.category) updateData.category = body.category;
         if (body.subTypeData) updateData.subTypeData = body.subTypeData;
+        Object.assign(updateData, millingFields);
       }
 
       if (body.clientMassage !== undefined) {
@@ -334,6 +356,7 @@ export async function PUT(
         if (body.dueDate) updateData.dueDate = new Date(body.dueDate);
         if (body.category) updateData.category = body.category;
         if (body.subTypeData) updateData.subTypeData = body.subTypeData;
+        Object.assign(updateData, millingFields);
         if (body.designerId !== undefined) updateData.designerId = body.designerId;
         if (body.qcId !== undefined) updateData.qcId = body.qcId;
         if (body.accountManagerId !== undefined) updateData.accountManagerId = body.accountManagerId;
@@ -693,6 +716,14 @@ export async function PUT(
       const updated = Object.keys(updateData).length > 0
         ? await tx.update(cases).set({ ...updateData, updatedAt: new Date() }).where(eq(cases.id, id)).returning()
         : [caseRecord];
+
+      // The milling centre reads the address copied onto its assignment
+      if (updateData.shipTo !== undefined && caseRecord.clientId) {
+        const [client] = await tx.select().from(profiles).where(eq(profiles.id, caseRecord.clientId)).limit(1);
+        if (client) {
+          await tx.update(millingCaseAssignments).set(buildShipTo(client, updateData.shipTo)).where(eq(millingCaseAssignments.caseId, id));
+        }
+      }
 
       if (holdImagesToInsert.length > 0) {
         await tx.insert(caseHoldFiles).values(

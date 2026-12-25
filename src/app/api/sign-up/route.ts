@@ -10,6 +10,7 @@ import { deleteCachedData } from '@/src/lib/redis-cache'
 import { logActivity } from '@/src/lib/activity-log'
 import type { ServiceType } from '@/src/lib/case-status-mapping'
 import { escapeHtml } from '@/src/lib/security/html'
+import { CASE_HIERARCHY } from '@/src/lib/case-hierarchy'
 import { isLabFolderName } from '@/src/lib/security/storage-rules'
 import { isUniqueViolation } from '@/src/lib/db-errors'
 import { sql } from 'drizzle-orm'
@@ -56,6 +57,7 @@ export async function POST(req: NextRequest) {
     body.labName = clip(body.labName, 150)
     body.title = clip(body.title, 100)
     body.postalCode = clip(body.postalCode, 20)
+    body.address = clip(body.address, 300)
     body.city = clip(body.city, 100)
     body.state = clip(body.state, 100)
     body.country = clip(body.country, 100)
@@ -90,6 +92,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Please select at least one service you need (Design, Design + Milling, or Milling).' }, { status: 400 })
     }
 
+    // The products the lab wants. Not sent (an older form): all of them.
+    const productCategories = Object.keys(CASE_HIERARCHY)
+    const chosen: unknown[] | null = Array.isArray(body.productCategories) ? body.productCategories : null
+    const disabledCategories = chosen ? productCategories.filter((c) => !chosen.includes(c)) : []
+    if (disabledCategories.length === productCategories.length) {
+      return NextResponse.json({ error: 'Please select at least one product you need.' }, { status: 400 })
+    }
+
     try {
       const passwordHash = await hashPassword(body.password)
       await db.transaction(async (tx) => {
@@ -110,6 +120,7 @@ export async function POST(req: NextRequest) {
           phone: body.phone || null,
           labName: folderName,
           postalCode: body.postalCode || null,
+          address: body.address || null,
           city: body.city || null,
           state: body.state || null,
           country: body.country || null,
@@ -127,7 +138,7 @@ export async function POST(req: NextRequest) {
     logAuthEvent({ event: 'account_created', userId: body.id, email: body.email, headers: req.headers, details: { via: 'signup' } })
 
     // Automatically ensure default catalog exists and seed the client's allocated price list
-    await handleProfileCreated(body.id, 'client').catch((err) =>
+    await handleProfileCreated(body.id, 'client', null, disabledCategories).catch((err) =>
       console.error('[sign-up handleProfileCreated]', err)
     )
 
@@ -152,7 +163,9 @@ export async function POST(req: NextRequest) {
         city: body.city || null,
         state: body.state || null,
         country: body.country || null,
+        address: body.address || null,
         enabledServiceTypes,
+        productCategories: productCategories.filter((c) => !disabledCategories.includes(c)),
       },
     }).catch((err) => console.error('[sign-up logActivity]', err))
 

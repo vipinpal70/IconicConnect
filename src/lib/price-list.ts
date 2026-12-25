@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, ne, sql } from 'drizzle-orm'
 import { db } from '@/src/db'
 import { profiles, subUsers } from '@/src/db/schema/profile'
 import { serviceCatalog, clientPriceList } from '@/src/db/schema/price-list'
@@ -107,7 +107,12 @@ export async function getServiceCatalog(
   }))
 }
 
-export async function seedClientPriceList(clientId: string, createdById?: string | null) {
+/**
+ * Gives the lab a price row for every active product of its services, at today's default price. Rows it already
+ * has are never touched. A new row starts switched off when its category is in `disabledCategories`, or when the
+ * lab has every other product of that category switched off (e.g. a service enabled after sign-up).
+ */
+export async function seedClientPriceList(clientId: string, createdById?: string | null, disabledCategories: string[] = []) {
   await ensureServiceCatalogSeeded()
 
   // Only seed rows for the flows this client actually has enabled — this
@@ -133,25 +138,57 @@ export async function seedClientPriceList(clientId: string, createdById?: string
     .where(and(eq(serviceCatalog.isActive, true), inArray(serviceCatalog.serviceType, enabledServiceTypes)))
     .orderBy(serviceCatalog.sortOrder)
 
-  if (catalog.length === 0) return
+  const existing = await db
+    .select({ catalogItemId: clientPriceList.catalogItemId, isEnabled: clientPriceList.isEnabled, category: serviceCatalog.category })
+    .from(clientPriceList)
+    .innerJoin(serviceCatalog, eq(clientPriceList.catalogItemId, serviceCatalog.id))
+    .where(eq(clientPriceList.clientId, clientId))
+  const existingIds = new Set(existing.map((row) => row.catalogItemId))
+  const missing = catalog.filter((item) => !existingIds.has(item.id))
+  if (missing.length === 0) return
+
+  const enabledCategories = new Set(existing.filter((row) => row.isEnabled).map((row) => row.category))
+  const off = new Set([
+    ...disabledCategories,
+    ...existing.map((row) => row.category).filter((category) => !enabledCategories.has(category)),
+  ])
 
   await db
     .insert(clientPriceList)
     .values(
-      catalog.map((item) => ({
+      missing.map((item) => ({
         clientId,
         catalogItemId: item.id,
         price: item.defaultPrice,
+        isEnabled: !off.has(item.category),
         createdBy: createdById ?? null,
       }))
     )
     .onConflictDoNothing()
 }
 
+/** What a changed default price means for the labs that already have their own price for that product. */
+export type DefaultPriceChange = {
+  id: string
+  category: string
+  subCategory: string
+  serviceType: ServiceType
+  from: number
+  to: number
+  labs: { total: number; atNewPrice: number; lower: number; higher: number }
+}
+
+/** Changes the defaults only: the price a lab already has is never changed here. */
 export async function updateCatalogDefaultPrices(
   items: Array<{ id: string; defaultPrice: number }>
-) {
-  if (items.length === 0) return
+): Promise<DefaultPriceChange[]> {
+  if (items.length === 0) return []
+
+  const before = await db.select().from(serviceCatalog).where(inArray(serviceCatalog.id, items.map((item) => item.id)))
+  const changed = before.flatMap((row) => {
+    const to = Number(Number(items.find((item) => item.id === row.id)!.defaultPrice).toFixed(2))
+    return Number(row.defaultPrice) === to ? [] : [{ row, to }]
+  })
 
   await db.transaction(async (tx) => {
     for (const item of items) {
@@ -162,6 +199,39 @@ export async function updateCatalogDefaultPrices(
           updatedAt: new Date(),
         })
         .where(eq(serviceCatalog.id, item.id))
+    }
+  })
+  if (changed.length === 0) return []
+
+  // Only labs that can order the product: the service is theirs and the product is not switched off
+  const prices = await db
+    .select({ catalogItemId: clientPriceList.catalogItemId, price: clientPriceList.price })
+    .from(clientPriceList)
+    .innerJoin(serviceCatalog, eq(clientPriceList.catalogItemId, serviceCatalog.id))
+    .innerJoin(profiles, eq(clientPriceList.clientId, profiles.id))
+    .where(and(
+      inArray(clientPriceList.catalogItemId, changed.map(({ row }) => row.id)),
+      eq(clientPriceList.isEnabled, true),
+      eq(profiles.role, 'client'),
+      ne(profiles.status, 'inactive'),
+      sql`${serviceCatalog.serviceType}::text = any(${profiles.enabledServiceTypes}::text[])`
+    ))
+
+  return changed.map(({ row, to }) => {
+    const labPrices = prices.filter((p) => p.catalogItemId === row.id).map((p) => Number(p.price))
+    return {
+      id: row.id,
+      category: row.category,
+      subCategory: row.subCategory,
+      serviceType: row.serviceType as ServiceType,
+      from: Number(row.defaultPrice),
+      to,
+      labs: {
+        total: labPrices.length,
+        atNewPrice: labPrices.filter((p) => p === to).length,
+        lower: labPrices.filter((p) => p < to).length,
+        higher: labPrices.filter((p) => p > to).length,
+      },
     }
   })
 }
@@ -302,16 +372,22 @@ export async function ensureServiceCatalogSeeded() {
 
   await db
     .insert(serviceCatalog)
-    .values(defaultItems)
+    .values([
+      ...defaultItems,
+      // Milling prices are Iconic's decision: the rows start switched off until Admin sets a price and turns them on
+      ...(['design_milling', 'milling_only'] as const).flatMap((serviceType) =>
+        defaultItems.map((item) => ({ ...item, serviceType, isActive: false }))
+      ),
+    ])
     .onConflictDoNothing()
 }
 
-export async function handleProfileCreated(profileId: string, role: string, createdById?: string | null) {
+export async function handleProfileCreated(profileId: string, role: string, createdById?: string | null, disabledCategories: string[] = []) {
   // Ensure the default price list is populated
   await ensureServiceCatalogSeeded()
 
   // For client profiles, automatically seed the allocated client price list
   if (role === 'client') {
-    await seedClientPriceList(profileId, createdById)
+    await seedClientPriceList(profileId, createdById, disabledCategories)
   }
 }

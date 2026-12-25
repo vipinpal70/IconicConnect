@@ -173,15 +173,7 @@ export type CaseTimelineEvent = {
   clientActor?: string
 }
 
-export type ShipTo = {
-  name: string
-  phone: string
-  address: string
-  city: string
-  state: string
-  postalCode: string
-  country: string
-}
+export type ShipTo = Partial<Record<'name' | 'phone' | 'address' | 'city' | 'state' | 'postalCode' | 'country', string>>
 
 export const cases = pgTable('cases', {
   id: uuid('id').primaryKey().defaultRandom(),

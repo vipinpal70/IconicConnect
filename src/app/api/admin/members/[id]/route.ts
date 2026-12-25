@@ -21,6 +21,10 @@ type MemberUpdateData = {
   updatedAt: Date
 }
 
+// The lab's address: where its milled cases go
+const ADDRESS_LIMITS = { address: 300, city: 100, state: 100, postalCode: 20, country: 100 } as const
+type AddressUpdate = Partial<Record<keyof typeof ADDRESS_LIMITS, string | null>>
+
 type AuthMetadataUpdate = {
   fullName?: string
   role?: string
@@ -101,10 +105,16 @@ export async function PATCH(
       return NextResponse.json({ error: phoneError }, { status: 400 })
     }
 
-    const updateData: MemberUpdateData = {
+    const addressUpdate: AddressUpdate = {};
+    for (const [field, max] of Object.entries(ADDRESS_LIMITS) as [keyof typeof ADDRESS_LIMITS, number][]) {
+      if (typeof body[field] === 'string') addressUpdate[field] = body[field].trim().slice(0, max) || null;
+    }
+
+    const updateData: MemberUpdateData & AddressUpdate = {
       fullName,
       phone,
       title,
+      ...addressUpdate,
       updatedAt: new Date(),
     };
 
@@ -172,10 +182,11 @@ export async function PATCH(
       deleteCachedData('clients:list:v2'),
     ])
 
-    // Cached invoices and billing pages hold a copy of the client's name and phone.
+    // Cached invoices and billing pages hold a copy of the client's name, phone and address.
     const contactChanged =
       (fullName !== undefined && fullName !== existingProfile?.fullName) ||
-      (phone !== undefined && phone !== existingProfile?.phone);
+      (phone !== undefined && phone !== existingProfile?.phone) ||
+      Object.keys(addressUpdate).length > 0;
     if (existingProfile?.role === 'client' && contactChanged) {
       // The profile is already saved: a cache problem must not report the save as failed.
       try {
@@ -211,6 +222,7 @@ export async function PATCH(
           phone: updateData.phone,
           title: updateData.title,
           userType: updateData.userType,
+          ...addressUpdate,
         },
       },
     });

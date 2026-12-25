@@ -58,7 +58,7 @@ export async function PUT(req: NextRequest) {
       })
       .filter((item): item is NonNullable<typeof item> => Boolean(item))
 
-    await updateCatalogDefaultPrices(validated.map(({ id, defaultPrice }) => ({ id, defaultPrice })))
+    const priceChanges = await updateCatalogDefaultPrices(validated.map(({ id, defaultPrice }) => ({ id, defaultPrice })))
 
     const activeStatusItems = validated
       .filter((item): item is { id: string; defaultPrice: number; isActive: boolean } => item.isActive !== undefined)
@@ -68,7 +68,7 @@ export async function PUT(req: NextRequest) {
     const { searchParams } = new URL(req.url)
     const serviceType = parseCatalogServiceType(searchParams.get('serviceType'))
     const data = await getServiceCatalog(serviceType, true)
-    return NextResponse.json({ data })
+    return NextResponse.json({ data, priceChanges })
   } catch (error) {
     console.error('[admin/service-catalog PUT]', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

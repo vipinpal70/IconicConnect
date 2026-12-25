@@ -46,6 +46,7 @@ export async function GET(
         email: profiles.email,
         phone: profiles.phone,
         labName: profiles.labName,
+        address: profiles.address,
         postalCode: profiles.postalCode,
         city: profiles.city,
         state: profiles.state,
