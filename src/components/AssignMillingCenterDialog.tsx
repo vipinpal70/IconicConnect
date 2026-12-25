@@ -21,18 +21,11 @@ import {
 import { Factory } from "lucide-react";
 import { toast } from "sonner";
 import type { RoutingResult } from "@/src/lib/milling/routing-engine";
+import { CentreSummary, ShareWithCentre, type CentreOption, type SharingChoice, type SharingInfo } from "@/src/components/CentreJobFields";
 
 interface MillingAssignmentView {
 	productionCenterId: string;
 	productionCenterName: string | null;
-}
-
-interface EligibleCenter {
-	id: string;
-	name: string;
-	partnerRate: string;
-	unitType: string;
-	turnaroundDays: number | null;
 }
 
 export function AssignMillingCenterDialog({
@@ -51,11 +44,16 @@ export function AssignMillingCenterDialog({
 	const queryClient = useQueryClient();
 	const [selectedCenterId, setSelectedCenterId] = useState("");
 	const [notes, setNotes] = useState("");
+	const [reason, setReason] = useState("");
+	const [shareEdit, setShareEdit] = useState<SharingChoice | null>(null);
 
-	const { data, isLoading } = useQuery<{
+	const { data, isLoading, error } = useQuery<{
 		assignment: MillingAssignmentView | null;
 		recommendation: RoutingResult | null;
-		eligibleCenters: EligibleCenter[];
+		eligibleCenters: CentreOption[];
+		blocked: string | null;
+		reasonRequired: boolean;
+		sharing: SharingInfo;
 	}>({
 		queryKey: ["case-milling-assign", caseId],
 		enabled: open,
@@ -71,11 +69,19 @@ export function AssignMillingCenterDialog({
 	});
 
 	const assignMutation = useMutation({
-		mutationFn: async (centerId: string) => {
+		mutationFn: async () => {
 			const res = await fetch(`/api/cases/${caseId}/milling-assign`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ millingCenterId: centerId, notes: notes || undefined }),
+				body: JSON.stringify({
+					millingCenterId: selectedCenterId,
+					notes: notes || undefined,
+					reason: reason.trim() || undefined,
+					// The warning is on screen when the centre is full, so assigning is the confirmation
+					overrideCapacity: selected?.capacity.full ?? false,
+					shareNotes: share.notes,
+					shareReferenceFileIds: share.fileIds,
+				}),
 			});
 			if (!res.ok)
 				throw new Error(
@@ -86,44 +92,63 @@ export function AssignMillingCenterDialog({
 		onSuccess: () => {
 			toast.success("Case assigned to milling centre");
 			queryClient.invalidateQueries({ queryKey: ["case-milling-assign", caseId] });
+			queryClient.invalidateQueries({ queryKey: ["case", caseId] });
 			queryClient.invalidateQueries({ queryKey: ["admin-cases"] });
 			queryClient.invalidateQueries({ queryKey: ["admin-milling-cases-list"] });
 			onAssigned?.();
 			handleClose(false);
 		},
-		onError: (err: Error) => toast.error(err.message),
+		onError: (err: Error) => {
+			toast.error(err.message);
+			// The centre may have become full, or the case may have moved on, since this dialog opened
+			queryClient.invalidateQueries({ queryKey: ["case-milling-assign", caseId] });
+		},
 	});
 
 	const handleClose = (v: boolean) => {
 		if (!v) {
 			setSelectedCenterId("");
 			setNotes("");
+			setReason("");
+			setShareEdit(null);
 		}
 		onOpenChange(v);
 	};
 
-	const recommendation = data?.recommendation ?? null;
 	// Only centres that have "Design + Milling"/"Milling Only" enabled AND
 	// have actively priced this case's exact restoration under that flow —
 	// case-flow-update-plan.md §9. Replaces the old "every active centre"
 	// list, which didn't check enablement/pricing at all.
-	const eligibleCenters = data?.eligibleCenters ?? [];
+	const currentCenterId = data?.assignment?.productionCenterId;
+	const eligibleCenters = (data?.eligibleCenters ?? []).filter((c) => c.id !== currentCenterId);
+	const selected = eligibleCenters.find((c) => c.id === selectedCenterId);
+	const recommendation = data?.recommendation ?? null;
+	const recommendedId = recommendation?.primary?.center.id;
+	const canPickRecommended = eligibleCenters.some((c) => c.id === recommendedId);
+	const share = shareEdit ?? { notes: data?.sharing.notes ?? false, fileIds: data?.sharing.fileIds ?? [] };
 
 	return (
 		<Dialog open={open} onOpenChange={handleClose}>
-			<DialogContent className="sm:max-w-md" onClick={(e) => e.stopPropagation()}>
+			<DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
 				<DialogHeader>
 					<DialogTitle className="flex items-center gap-2 text-sm">
 						<Factory className="h-4 w-4" />
-						Select milling centre{caseNumber ? ` · ${caseNumber}` : ""}
+						{currentCenterId ? "Move to another milling centre" : "Select milling centre"}{caseNumber ? ` · ${caseNumber}` : ""}
 					</DialogTitle>
 				</DialogHeader>
 
 				{isLoading ? (
 					<p className="text-xs text-muted-foreground py-6 text-center">Loading…</p>
+				) : error || data?.blocked ? (
+					<p role="alert" className="text-xs text-muted-foreground py-6 text-center">{error?.message ?? data?.blocked}</p>
 				) : (
 					<div className="space-y-4 mt-1">
-						{recommendation?.primary && (
+						{currentCenterId && (
+							<p className="text-xs text-muted-foreground">
+								Now with {data?.assignment?.productionCenterName ?? "another centre"}. It loses access to the case when you move it.
+							</p>
+						)}
+						{recommendation?.primary && canPickRecommended && (
 							<div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs">
 								<p className="font-semibold text-foreground">
 									Recommended: {recommendation.primary.center.name}
@@ -143,17 +168,18 @@ export function AssignMillingCenterDialog({
 								<Button
 									size="sm"
 									className="mt-2"
-									disabled={assignMutation.isPending}
-									onClick={() => assignMutation.mutate(recommendation.primary!.center.id)}
+									variant="outline"
+									disabled={assignMutation.isPending || selectedCenterId === recommendedId}
+									onClick={() => setSelectedCenterId(recommendedId!)}
 								>
-									Accept recommendation
+									Use this centre
 								</Button>
 							</div>
 						)}
 
 						<div className="space-y-1.5">
 							<Label className="text-xs">
-								{recommendation?.primary ? "Or pick a different centre" : "Pick a milling centre"}
+								{canPickRecommended ? "Or pick a different centre" : "Pick a milling centre"}
 							</Label>
 							<Select value={selectedCenterId} onValueChange={setSelectedCenterId}>
 								<SelectTrigger className="h-9">
@@ -162,7 +188,7 @@ export function AssignMillingCenterDialog({
 								<SelectContent>
 									{eligibleCenters.map((c) => (
 										<SelectItem key={c.id} value={c.id}>
-											{c.name} · {c.partnerRate}/{c.unitType.replace("per_", "")}
+											{c.name} · ${c.cost.toFixed(2)}{c.capacity.full ? " · full" : ""}
 										</SelectItem>
 									))}
 									{eligibleCenters.length === 0 && (
@@ -172,7 +198,17 @@ export function AssignMillingCenterDialog({
 									)}
 								</SelectContent>
 							</Select>
+							{selected && <CentreSummary centre={selected} />}
 						</div>
+
+						{data?.reasonRequired && (
+							<div className="space-y-1.5">
+								<Label htmlFor="move-reason" className="text-xs">Reason for moving (milling has started) *</Label>
+								<Textarea id="move-reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
+							</div>
+						)}
+
+						<ShareWithCentre info={data?.sharing} value={share} onChange={setShareEdit} />
 
 						<div className="space-y-1.5">
 							<Label className="text-xs">Design notes for the milling centre (no client info)</Label>
@@ -186,10 +222,10 @@ export function AssignMillingCenterDialog({
 
 						<Button
 							className="w-full"
-							disabled={!selectedCenterId || assignMutation.isPending}
-							onClick={() => assignMutation.mutate(selectedCenterId)}
+							disabled={!selected || (data?.reasonRequired && !reason.trim()) || assignMutation.isPending}
+							onClick={() => assignMutation.mutate()}
 						>
-							{assignMutation.isPending ? "Assigning…" : "Assign"}
+							{assignMutation.isPending ? "Assigning…" : selected?.capacity.full ? "Assign anyway" : "Assign"}
 						</Button>
 					</div>
 				)}

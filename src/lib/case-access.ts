@@ -27,13 +27,13 @@ export function timelineForClient(timeline: unknown): CaseTimelineEvent[] {
 
 /**
  * What a lab must not see of its own case: when Iconic staff downloaded its files (it does see ITS own download
- * flag), that a centre works on it, and the design of a milled case before delivery.
+ * flag), that a centre works on it, why it was remade, and the design of a milled case before delivery.
  */
 export function stripStaffOnlyCaseFields<T extends Record<string, unknown>>(row: T, role: string): T {
   if (!isLabRole(role)) return row
   const {
     internalFilesDownloadedAt: _internal, internalFilesDownloadedBy: _by, clientOutputDownloadedBy: _cby,
-    designSource: _source, approvalChecklist: _checklist, ...rest
+    designSource: _source, approvalChecklist: _checklist, remakeReason: _remake, ...rest
   } = row as Record<string, unknown>
   if (isMilled(rest.serviceType as string) && !isDesignReleasedToLab(rest.serviceType as string, String(rest.status))) {
     for (const field of ['outputFile', 'previewFile', 'outputNote']) if (field in rest) rest[field] = null

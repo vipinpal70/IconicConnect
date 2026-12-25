@@ -26,6 +26,7 @@ interface MillingCaseRow {
   queue: "design" | "production";
   millingStatus: MillingStatus | null;
   committedToProduction: boolean;
+  needsAnswer: boolean;
 }
 
 interface ServicesResponse {
@@ -186,6 +187,11 @@ function MillingCasesPageInner() {
                           ) : (
                             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap bg-primary/10 text-primary border border-primary/20">
                               {designStatusLabel(c.status)}
+                            </span>
+                          )}
+                          {c.needsAnswer && (
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap bg-amber-50 text-amber-800 border border-amber-300">
+                              Accept or refuse
                             </span>
                           )}
                           {c.queue === "production" && (c.status === "on_hold" || c.status === "cancelled") && (

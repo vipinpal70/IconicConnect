@@ -16,6 +16,7 @@ import { PriceListTable } from "@/src/components/PriceListTable"
 import { toast } from "sonner"
 import { User, Mail, Phone, Shield, FileText, Save, RefreshCw } from "lucide-react"
 import type { PriceListEntryFull } from "@/src/lib/price-list-shared"
+import type { DefaultPriceChange } from "@/src/lib/price-list"
 import type { ServiceType } from "@/src/lib/case-status-mapping"
 
 type AdminProfile = {
@@ -35,6 +36,21 @@ const FLOW_LABELS: Record<ServiceType, string> = {
   design_only: "Design Only",
   design_milling: "Design + Milling",
   milling_only: "Milling Only",
+}
+
+/** The labs' own prices never change with the default, so say who still pays something else. */
+function priceChangeText({ category, subCategory, serviceType, from, to, labs }: DefaultPriceChange): string {
+  const money = (n: number) => `$${n.toFixed(2)}`
+  const older = [labs.lower && `${labs.lower} lower`, labs.higher && `${labs.higher} higher`].filter(Boolean).join(", ")
+  return [
+    `The ${category} - ${subCategory} (${FLOW_LABELS[serviceType]}) default price has been ${to > from ? "increased" : "decreased"} from ${money(from)} to ${money(to)}.`,
+    older
+      ? `However, ${labs.lower + labs.higher} of ${labs.total} labs still use their own earlier price (${older} than ${money(to)}). Their individual price lists have not been changed.`
+      : labs.total
+        ? `All ${labs.total} labs with this product already have this price.`
+        : "No lab has this product yet.",
+    labs.atNewPrice && older ? `${labs.atNewPrice} already ${labs.atNewPrice === 1 ? "has" : "have"} the new price.` : "",
+  ].filter(Boolean).join(" ")
 }
 
 async function fetchCatalog(serviceType: ServiceType, refresh = false): Promise<PriceListEntryFull[]> {
@@ -120,13 +136,16 @@ export default function AdminProfilePage() {
         const payload = await res.json().catch(() => ({}))
         throw new Error(payload.error || "Failed to save")
       }
-      return res.json()
+      return res.json() as Promise<{ priceChanges: DefaultPriceChange[] }>
     },
-    onSuccess: async () => {
+    onSuccess: async ({ priceChanges }) => {
       setOverrides({})
       setActiveOverrides({})
       await queryClient.invalidateQueries({ queryKey: ["admin-service-catalog"] })
-      toast.success("Default price list saved")
+      if (priceChanges.length === 0) toast.success("Default price list saved")
+      for (const change of priceChanges) {
+        toast.success("Default price updated", { description: priceChangeText(change), duration: 20000, closeButton: true })
+      }
       setPriceListOpen(false)
     },
     onError: (err: unknown) => {

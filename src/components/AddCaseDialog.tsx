@@ -16,6 +16,8 @@ import { generateCaseId } from "@/src/lib/case-utils"
 import { uploadFileInChunks } from "@/src/lib/upload-utils"
 import type { ServiceType } from "@/src/lib/case-status-mapping"
 import { CASE_HIERARCHY, isImplantFamily, initialSubTypeData, buildEnabledKeySet, isCategoryAvailable, isFieldOptionEnabled } from "@/src/lib/case-hierarchy"
+import { EMPTY_MILLING_FIELDS, MillingFields, millingPayload, type MillingFieldsValue } from "@/src/components/MillingFields"
+import { isMilled } from "@/src/lib/case-rules"
 import type { PriceListEntryFull } from "@/src/lib/price-list-shared"
 
 const SERVICE_TYPE_COPY: Record<ServiceType, { label: string; description: string }> = {
@@ -58,6 +60,7 @@ export function AddCaseDialog({ open, onOpenChange, role, clients = [], onSucces
   const [crownBridgeTeeth, setCrownBridgeTeeth] = useState<number[]>([])
   const [toothSystem, setToothSystem] = useState<"USA" | "FDI">("USA")
   const [notes, setNotes] = useState("")
+  const [milling, setMilling] = useState<MillingFieldsValue>(EMPTY_MILLING_FIELDS)
 
   // File Upload State
   const [uploadedFilesList, setUploadedFilesList] = useState<Array<{
@@ -203,6 +206,7 @@ export function AddCaseDialog({ open, onOpenChange, role, clients = [], onSucces
       setCrownBridgeTeeth([])
       setToothSystem("USA")
       setNotes("")
+      setMilling(EMPTY_MILLING_FIELDS)
       setUploadedFilesList([])
       setReferenceImages([])
       setPreferredTeethLibrary("default")
@@ -604,11 +608,13 @@ export function AddCaseDialog({ open, onOpenChange, role, clients = [], onSucces
         ...subTypeData,
         modelRequired,
         notes,
+        milling: milling.details,
         teeth,
         toothSystem,
         ...(isImplantFamily(category) && subTypeData.caseType2 !== "None" ? { crownBridgeTeeth } : {}),
       },
       caseNumber: generatedCaseId,
+      ...millingPayload(milling),
       uploadedFile: uploadedFilesList[0] || null,
       uploadedFiles: uploadedFilesList,
       referenceImages,
@@ -1300,6 +1306,8 @@ export function AddCaseDialog({ open, onOpenChange, role, clients = [], onSucces
               )}
             </>
           )}
+
+          {isMilled(serviceType) && <MillingFields value={milling} onChange={setMilling} idPrefix="add-case" />}
 
           <div className="space-y-2">
             <Label className="text-xs font-semibold text-gray-700">Additional Notes (Optionals)</Label>

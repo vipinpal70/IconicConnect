@@ -224,7 +224,6 @@ export function MillingServiceCatalogTable({ centerId, serviceType }: { centerId
             <th className="text-left px-3 py-2 font-semibold text-muted-foreground">Service</th>
             <th className="text-left px-3 py-2 font-semibold text-muted-foreground w-20">Unit</th>
             <th className="text-right px-3 py-2 font-semibold text-muted-foreground w-28">Price</th>
-            <th className="text-right px-3 py-2 font-semibold text-muted-foreground w-32">Monthly Capacity</th>
             <th className="text-center px-3 py-2 font-semibold text-muted-foreground w-20">Enabled</th>
             <th className="w-10" />
           </tr>
@@ -232,7 +231,7 @@ export function MillingServiceCatalogTable({ centerId, serviceType }: { centerId
         <tbody className="divide-y divide-border/30">
           {rows.length === 0 ? (
             <tr>
-              <td colSpan={6} className="px-3 py-4 text-center text-muted-foreground">No services added yet.</td>
+              <td colSpan={5} className="px-3 py-4 text-center text-muted-foreground">No services added yet.</td>
             </tr>
           ) : (
             rows.map((row, index) => (
@@ -251,16 +250,6 @@ export function MillingServiceCatalogTable({ centerId, serviceType }: { centerId
                       className="h-7 w-20 text-xs text-right"
                     />
                   </div>
-                </td>
-                <td className="px-3 py-2 text-right">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={row.monthlyCapacity ?? ""}
-                    onChange={(e) => updateRow(index, { monthlyCapacity: e.target.value === "" ? null : Math.max(0, parseInt(e.target.value, 10) || 0) })}
-                    placeholder="No cap"
-                    className="h-7 w-24 text-xs text-right"
-                  />
                 </td>
                 <td className="px-3 py-2">
                   <div className="flex justify-center">

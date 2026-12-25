@@ -20,6 +20,9 @@ import {
   ArrowLeft, Building2, Save, MapPin, CalendarDays, ShieldCheck,
   FileText, Upload, Download, Users, Wrench,
 } from "lucide-react"
+import { CapacityBar } from "@/src/components/milling/CapacityBar"
+import type { Capacity } from "@/src/lib/milling/capacity-view"
+import type { MonthlyCost } from "@/src/lib/milling/costs"
 import type { MillingCenter } from "@/src/db/schema/milling"
 import type { ServiceType } from "@/src/lib/case-status-mapping"
 
@@ -43,7 +46,8 @@ type CompanyForm = {
   financePocName: string; financePocEmail: string; financePocPhone: string
   city: string; state: string; country: string
 }
-type CoverageForm = { statesServed: string; avgTatDays: string }
+type CoverageForm = { statesServed: string; avgTatDays: string; monthlyCapacity: string }
+type CenterDetail = MillingCenter & { capacity: Capacity; monthlyCosts: MonthlyCost[] }
 
 function companyFormFromCenter(c: MillingCenter): CompanyForm {
   return {
@@ -54,7 +58,7 @@ function companyFormFromCenter(c: MillingCenter): CompanyForm {
   }
 }
 function coverageFormFromCenter(c: MillingCenter): CoverageForm {
-  return { statesServed: toCsv(c.statesServed), avgTatDays: c.avgTatDays != null ? String(c.avgTatDays) : "" }
+  return { statesServed: toCsv(c.statesServed), avgTatDays: c.avgTatDays != null ? String(c.avgTatDays) : "", monthlyCapacity: c.monthlyCapacity != null ? String(c.monthlyCapacity) : "" }
 }
 
 export default function MillingCenterDetailPage() {
@@ -71,7 +75,7 @@ export default function MillingCenterDetailPage() {
   const [contractProgress, setContractProgress] = useState(0)
   const contractFileInputRef = useRef<HTMLInputElement>(null)
 
-  const centerQuery = useQuery<MillingCenter>({
+  const centerQuery = useQuery<CenterDetail>({
     queryKey: ["admin-milling-center", centerId],
     enabled: !!centerId,
     queryFn: async () => {
@@ -138,11 +142,12 @@ export default function MillingCenterDetailPage() {
       patchCenter({
         statesServed: fromCsv(coverageForm?.statesServed ?? ""),
         avgTatDays: coverageForm?.avgTatDays === "" || coverageForm?.avgTatDays == null ? null : Number(coverageForm.avgTatDays),
+        monthlyCapacity: coverageForm?.monthlyCapacity === "" || coverageForm?.monthlyCapacity == null ? null : Number(coverageForm.monthlyCapacity),
       }),
     onSuccess: () => {
       invalidateCenter()
       invalidateList()
-      toast.success("Coverage details saved")
+      toast.success("Coverage and capacity saved")
     },
     onError: (err: Error) => toast.error(err.message),
   })
@@ -363,9 +368,9 @@ export default function MillingCenterDetailPage() {
               <div>
                 <CardTitle className="flex items-center gap-1.5 text-sm font-semibold">
                   <MapPin className="h-3.5 w-3.5 text-primary" />
-                  Coverage
+                  Coverage &amp; capacity
                 </CardTitle>
-                <p className="text-xs text-muted-foreground mt-0.5">States served and average turnaround.</p>
+                <p className="text-xs text-muted-foreground mt-0.5">States served, average turnaround and how many cases the centre takes per month.</p>
               </div>
               <Button
                 size="sm" className="h-8 text-xs gap-1.5 shrink-0"
@@ -381,7 +386,7 @@ export default function MillingCenterDetailPage() {
             {!coverageForm ? (
               <p className="text-xs text-muted-foreground py-4 text-center">Loading…</p>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <Field label="States served">
                   <Input
                     value={coverageForm.statesServed}
@@ -396,7 +401,60 @@ export default function MillingCenterDetailPage() {
                     onChange={(e) => setCoverageForm({ ...coverageForm, avgTatDays: e.target.value })}
                   />
                 </Field>
+                <Field label="Cases per month">
+                  <Input
+                    type="number" min="0" step="1" placeholder="No limit"
+                    value={coverageForm.monthlyCapacity}
+                    onChange={(e) => setCoverageForm({ ...coverageForm, monthlyCapacity: e.target.value })}
+                  />
+                </Field>
+                {center?.capacity && (
+                  <div className="sm:col-span-3">
+                    <CapacityBar capacity={center.capacity} />
+                  </div>
+                )}
               </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* What the centre charges Iconic */}
+        <Card className="shadow-card">
+          <CardHeader className="pb-2 pt-3 px-4">
+            <CardTitle className="flex items-center gap-1.5 text-sm font-semibold">
+              <CalendarDays className="h-3.5 w-3.5 text-primary" />
+              Cost per month
+            </CardTitle>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              What this centre charges Iconic for the jobs it accepted, by the month they were assigned.
+            </p>
+          </CardHeader>
+          <CardContent className="px-4 pb-4 overflow-x-auto">
+            {!center ? (
+              <p className="text-xs text-muted-foreground py-4 text-center">Loading…</p>
+            ) : center.monthlyCosts.length === 0 ? (
+              <p className="text-xs text-muted-foreground py-2">No accepted jobs yet.</p>
+            ) : (
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-border/40 text-muted-foreground">
+                    <th className="text-left py-2 font-semibold">Month</th>
+                    <th className="text-right py-2 font-semibold">Design</th>
+                    <th className="text-right py-2 font-semibold">Milling</th>
+                    <th className="text-right py-2 font-semibold">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/30">
+                  {center.monthlyCosts.map((m) => (
+                    <tr key={m.month}>
+                      <td className="py-2">{format(new Date(`${m.month}-01T12:00:00`), "MMMM yyyy")}</td>
+                      <td className="py-2 text-right">${m.designCost.toFixed(2)} ({m.designCases})</td>
+                      <td className="py-2 text-right">${m.millingCost.toFixed(2)} ({m.millingCases})</td>
+                      <td className="py-2 text-right font-semibold">${m.total.toFixed(2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
           </CardContent>
         </Card>
@@ -434,7 +492,7 @@ export default function MillingCenterDetailPage() {
               Service catalog
             </CardTitle>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Rates, unit and monthly capacity this centre offers per flow.
+              Rates and unit this centre offers per flow.
             </p>
           </CardHeader>
           <CardContent className="px-4 pb-4">

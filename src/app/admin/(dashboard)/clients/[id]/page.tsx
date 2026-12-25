@@ -28,6 +28,7 @@ type ClientProfile = {
   city: string | null
   state: string | null
   country: string | null
+  address: string | null
   postalCode: string | null
   status: string
   plan: string | null
@@ -292,7 +293,7 @@ export default function ClientProfilePage() {
   })
 
   const client = clientQuery.data
-  const location = [client?.city, client?.state, client?.country].filter(Boolean).join(", ")
+  const location = [client?.address, client?.city, client?.state, client?.country].filter(Boolean).join(", ")
   const priceListLoading = FLOWS.some((flow) => priceListQueries[flow].isLoading)
   const enabledFlows = serviceTypesQuery.data ?? ["design_only"]
 

@@ -18,6 +18,8 @@ import { RadioGroup, RadioGroupItem } from "@/src/components/ui/radio-group"
 import { uploadFileInChunks } from "@/src/lib/upload-utils"
 import type { ThreeShapeCase, DataQualityWarning } from "@/src/lib/three-shape/model"
 import type { ServiceType } from "@/src/lib/case-status-mapping"
+import { EMPTY_MILLING_FIELDS, MillingFields, millingPayload, type MillingFieldsValue } from "@/src/components/MillingFields"
+import { isMilled } from "@/src/lib/case-rules"
 import { DraftCaseForm, type DraftSubTypeData } from "./DraftCaseForm"
 import { draftValid, highlightFields, isForced, openWarnings } from "./draft-logic"
 
@@ -71,18 +73,21 @@ interface DraftState {
   // Per-draft, like the bulk tab's per-row selector — each zip can go
   // through a different flow. Defaults to the client's first enabled flow.
   serviceType: ServiceType
+  milling?: MillingFieldsValue
 }
 
 const MAX_FILES = 5
 
 interface ThreeShapeImportProps {
+  /** The address in the lab's profile, once loaded. */
+  labAddress?: string
   /** Called after cases are created so the list refreshes. */
   onSubmitted: () => void
   /** Called to close the parent dialog. */
   onClose: () => void
 }
 
-export function ThreeShapeImport({ onSubmitted, onClose }: ThreeShapeImportProps) {
+export function ThreeShapeImport({ onSubmitted, onClose, labAddress }: ThreeShapeImportProps) {
   const [phase, setPhase] = useState<"upload" | "extracting" | "review">("upload")
   const [uploads, setUploads] = useState<UploadRow[]>([])
   const [drafts, setDrafts] = useState<DraftState[]>([])
@@ -270,7 +275,8 @@ export function ThreeShapeImport({ onSubmitted, onClose }: ThreeShapeImportProps
       const body = submittable.map((d) => ({
         category: d.category,
         serviceType: d.serviceType,
-        subTypeData: { ...d.subTypeData, threeShape: d.threeShape },
+        subTypeData: { ...d.subTypeData, threeShape: d.threeShape, milling: d.milling?.details },
+        ...millingPayload(d.milling ?? EMPTY_MILLING_FIELDS),
         uploadedFile: d.sourceZip,
         uploadedFiles: [d.sourceZip],
         preferredTeethLibrary: "default",
@@ -597,6 +603,16 @@ export function ThreeShapeImport({ onSubmitted, onClose }: ThreeShapeImportProps
             }
             onSubTypeDataChange={(subTypeData) => patchDraft(current, { subTypeData })}
           />
+
+          {isMilled(d.serviceType) && !d.skip && (
+            <MillingFields
+              key={current}
+              value={d.milling ?? EMPTY_MILLING_FIELDS}
+              onChange={(milling) => patchDraft(current, { milling })}
+              labAddress={labAddress}
+              idPrefix="three-shape-milling"
+            />
+          )}
 
           {d.threeShape && <SourcePanel threeShape={d.threeShape} />}
         </>

@@ -12,6 +12,7 @@ import {
 } from "@/src/lib/phone";
 import { Eye, EyeOff } from "lucide-react";
 import Logo from "@/public/IconicConnectLogo.png";
+import { CASE_HIERARCHY } from "@/src/lib/case-hierarchy";
 import type { ServiceType } from "@/src/lib/case-status-mapping";
 
 const SERVICE_TYPE_OPTIONS: { value: ServiceType; label: string; description: string }[] = [
@@ -20,12 +21,15 @@ const SERVICE_TYPE_OPTIONS: { value: ServiceType; label: string; description: st
 	{ value: "milling_only", label: "Milling", description: "Upload your finished design file — we mill and ship it, no design work" },
 ];
 
+const PRODUCTS = Object.keys(CASE_HIERARCHY);
+
 type FormData = {
 	name: string;
 	title: string;
 	email: string;
 	phone: string;
 	labName: string;
+	address: string;
 	postalCode: string;
 	city: string;
 	state: string;
@@ -40,6 +44,7 @@ const initial: FormData = {
 	email: "",
 	phone: "",
 	labName: "",
+	address: "",
 	postalCode: "",
 	city: "",
 	state: "",
@@ -54,6 +59,7 @@ export default function SignUpPage() {
 	const [form, setForm] = useState<FormData>(initial);
 	const [countryCode, setCountryCode] = useState("+91");
 	const [enabledServiceTypes, setEnabledServiceTypes] = useState<ServiceType[]>([]);
+	const [products, setProducts] = useState<string[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [loading, setLoading] = useState(false);
 
@@ -92,6 +98,10 @@ export default function SignUpPage() {
 			setError("Please select at least one service you need.");
 			return;
 		}
+		if (products.length === 0) {
+			setError("Please select at least one product you need.");
+			return;
+		}
 
 		setLoading(true);
 		const fullPhone = formatPhoneForStorage(countryCode, form.phone);
@@ -107,11 +117,13 @@ export default function SignUpPage() {
 					title: form.title,
 					phone: fullPhone,
 					labName: form.labName,
+					address: form.address,
 					postalCode: form.postalCode,
 					city: form.city,
 					state: form.state,
 					country: form.country,
 					enabledServiceTypes,
+					productCategories: products,
 				}),
 			});
 
@@ -252,6 +264,14 @@ export default function SignUpPage() {
 								value={form.labName}
 								onChange={handleChange}
 							/>
+							<div className="sm:col-span-2">
+								<Field
+									label="Street address"
+									name="address"
+									value={form.address}
+									onChange={handleChange}
+								/>
+							</div>
 							<Field
 								label="Postal code"
 								name="postalCode"
@@ -319,6 +339,51 @@ export default function SignUpPage() {
 							Select at least one. Contact support if you need this changed later.
 						</p>
 					</div>
+
+					<hr className="border-gray-100" />
+
+					{/* Products */}
+					<fieldset>
+						<legend className="text-[11px] font-medium text-teal-600 tracking-widest uppercase mb-2">
+							Products you need
+						</legend>
+						<label className="mb-2 flex w-fit items-center gap-2.5 text-sm text-gray-700 cursor-pointer">
+							<input
+								type="checkbox"
+								checked={products.length === PRODUCTS.length}
+								onChange={(e) => setProducts(e.target.checked ? PRODUCTS : [])}
+								className="h-4 w-4 rounded border-gray-300 text-teal-600 focus:ring-teal-500"
+							/>
+							Select all
+						</label>
+						<div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+							{PRODUCTS.map((product) => (
+								<label
+									key={product}
+									className={`flex items-center gap-2.5 p-3 border rounded-lg cursor-pointer transition ${
+										products.includes(product)
+											? "border-teal-500 bg-teal-50"
+											: "border-gray-200 hover:border-gray-300"
+									}`}
+								>
+									<input
+										type="checkbox"
+										checked={products.includes(product)}
+										onChange={(e) =>
+											setProducts((prev) =>
+												e.target.checked ? [...prev, product] : prev.filter((p) => p !== product),
+											)
+										}
+										className="h-4 w-4 rounded border-gray-300 text-teal-600 focus:ring-teal-500"
+									/>
+									<span className="text-sm font-medium text-gray-900">{product}</span>
+								</label>
+							))}
+						</div>
+						<p className="mt-1.5 text-xs text-gray-400">
+							Select at least one. Standard prices apply; you can see them once your account is approved.
+						</p>
+					</fieldset>
 
 					<hr className="border-gray-100" />
 

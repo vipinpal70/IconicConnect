@@ -1,6 +1,7 @@
 "use client";
 
-import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
 	ArrowLeft,
@@ -21,7 +22,7 @@ import {
 } from "@/src/components/ui/card";
 import { StatusBadge } from "@/src/components/StatusBadge";
 import { CaseChat } from "@/src/components/CaseChat";
-import { INTERNAL_STATUS_LABELS } from "@/src/db/schema/case";
+import { EDITABLE_STATUSES, INTERNAL_STATUS_LABELS, type ShipTo } from "@/src/db/schema/case";
 import {
 	getLifecycleSteps,
 	getLifecycleStep,
@@ -73,9 +74,12 @@ const loadDental3DViewer = () => import("@/src/components/viewer3d/Dental3DViewe
 const Dental3DViewer = dynamic(() => loadDental3DViewer().then((mod) => mod.Dental3DViewer), { ssr: false });
 const preloadDental3DViewer = () => void loadDental3DViewer().catch(() => {});
 
-// A lab sees the design output only once it has been sent to them.
-const DESIGN_RELEASED_STATUSES = ["submitted_to_client", "approved", "delivered"];
-import type { RoutingResult } from "@/src/lib/milling/routing-engine";
+import { AssignMillingCenterDialog } from "@/src/components/AssignMillingCenterDialog";
+import { CancelChargeField } from "@/src/components/CancelChargeField";
+import { RemakeCaseDialog } from "@/src/components/RemakeCaseDialog";
+import { EditMillingFieldsDialog, addressLine } from "@/src/components/MillingFields";
+import { millingDetailList } from "@/src/lib/milling/details";
+import { hasMillingStarted, isDesignReleasedToLab } from "@/src/lib/case-rules";
 import { uploadFileInChunks } from "@/src/lib/upload-utils";
 import { withCaseScopedName } from "@/src/lib/case-file-keys";
 import { HoldImagesField, type PendingHoldImage } from "@/src/components/HoldImagesField";
@@ -226,6 +230,11 @@ type CaseRecord = {
 	qcName?: string | null;
 	accountManagerName?: string | null;
 	dueDate: string | null;
+	neededBy?: string | null;
+	shipTo?: ShipTo | null;
+	chargePercent?: number | null;
+	remakeOfId?: string | null;
+	remakeReason?: string | null;
 	timeline: CaseActivity[];
 	createdAt: string;
 	outputFile?: string | null;
@@ -468,6 +477,10 @@ export function CaseDetailView({
 	const [rejectNotes, setRejectNotes] = useState("");
 	const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
 	const [cancelNotes, setCancelNotes] = useState("");
+	// Set when milling had started, so cancelling needs a charge; `percent` is null until chosen
+	const [cancelCharge, setCancelCharge] = useState<{ percent: number | null } | null>(null);
+	const [isRemakeOpen, setIsRemakeOpen] = useState(false);
+	const [isMillingEditOpen, setIsMillingEditOpen] = useState(false);
 	const [activeTab, setActiveTab] = useState<"details" | "milling">("details");
 
 	// `chatSide === "admin"` covers every internal portal (admin, QC, designer),
@@ -649,6 +662,7 @@ export function CaseDetailView({
 
 	const handleCancelCase = () => {
 		setCancelNotes("");
+		setCancelCharge(isAdminViewer && caseRecord && hasMillingStarted(caseRecord.status) ? { percent: null } : null);
 		setIsCancelDialogOpen(true);
 	};
 
@@ -662,6 +676,7 @@ export function CaseDetailView({
 				body: JSON.stringify({
 					status: "cancelled",
 					...(reason ? { cancelReason: reason } : {}),
+					...(cancelCharge ? { chargePercent: cancelCharge.percent } : {}),
 				}),
 			});
 			if (res.ok) {
@@ -675,6 +690,7 @@ export function CaseDetailView({
 				router.refresh();
 			} else {
 				const err = await res.json().catch(() => ({}));
+				if (err.code === "charge_required") setCancelCharge((current) => current ?? { percent: null });
 				toast.error(err.error || "Failed to cancel case");
 			}
 		} catch {
@@ -855,7 +871,7 @@ export function CaseDetailView({
 	//   Case Submission – files the lab uploaded with the case
 	//   Design Output   – the final design file and design previews from the designer / QC
 	const canSeeDesignOutput =
-		chatSide === "admin" || (caseRecord ? DESIGN_RELEASED_STATUSES.includes(caseRecord.status) : false);
+		chatSide === "admin" || (caseRecord ? isDesignReleasedToLab(caseRecord.serviceType, caseRecord.status) : false);
 	const submission3DSources: Model3DSource[] = caseModelFiles.map((file, _index, all) => ({
 		id: `submission-${file.id}`,
 		kind: "case-submission",
@@ -981,6 +997,12 @@ export function CaseDetailView({
 	const hasMillingTab =
 		serviceType === "design_milling" || serviceType === "milling_only";
 
+	const isRemakeable =
+		isAdminViewer && hasMillingTab && ["dispatched", "delivered"].includes(caseRecord.status);
+	const canEditMilling = isLabViewer
+		? (EDITABLE_STATUSES as readonly string[]).includes(caseRecord.status)
+		: isAdminViewer && !["dispatched", "delivered", "cancelled"].includes(caseRecord.status);
+
 	const subTypeData = caseRecord.subTypeData || {};
 	const teeth = Array.isArray(subTypeData.teeth)
 		? (subTypeData.teeth as number[])
@@ -1065,7 +1087,7 @@ export function CaseDetailView({
 			)}
 
 			{activeTab === "milling" && chatSide === "admin" && hasMillingTab ? (
-				<MillingTab caseId={caseRecord.id} timeline={activities} />
+				<MillingTab caseId={caseRecord.id} caseNumber={caseRecord.caseNumber} timeline={activities} />
 			) : (
 				<>
 					{caseRecord.clientMassage && (
@@ -1310,13 +1332,62 @@ export function CaseDetailView({
 										value={new Date(caseRecord.createdAt).toLocaleDateString()}
 									/>
 									<DetailRow
-										label="Due Date"
+										label={hasMillingTab ? "Expected Date" : "Due Date"}
 										value={
 											caseRecord.dueDate
 												? new Date(caseRecord.dueDate).toLocaleDateString()
 												: "—"
 										}
 									/>
+									{hasMillingTab && (
+										<>
+											<DetailRow
+												label="Needed By"
+												value={
+													caseRecord.neededBy
+														? new Date(`${caseRecord.neededBy}T00:00:00`).toLocaleDateString()
+														: "—"
+												}
+											/>
+											{millingDetailList(caseRecord.subTypeData).map((d) => (
+												<DetailRow key={d.label} label={d.label} value={d.value} />
+											))}
+											<DetailRow
+												label="Ship To"
+												value={
+													caseRecord.shipTo
+														? [caseRecord.shipTo.name, addressLine(caseRecord.shipTo), caseRecord.shipTo.phone].filter(Boolean).join(" · ")
+														: "The lab's own address"
+												}
+											/>
+											{canEditMilling && (
+												<div className="flex justify-end pt-1.5">
+													<Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => setIsMillingEditOpen(true)}>
+														Edit milling details
+													</Button>
+												</div>
+											)}
+										</>
+									)}
+									{caseRecord.chargePercent != null && (
+										<DetailRow
+											label="Charge"
+											value={caseRecord.chargePercent === 0 ? "Free of charge" : `${caseRecord.chargePercent}% of the price`}
+										/>
+									)}
+									{caseRecord.remakeOfId && (
+										<DetailRow
+											label="Remake"
+											value={
+												<Link href={`${backHref}/${caseRecord.remakeOfId}`} className="text-primary underline underline-offset-2">
+													See the first case
+												</Link>
+											}
+										/>
+									)}
+									{caseRecord.remakeReason && chatSide === "admin" && (
+										<DetailRow label="Remake Reason" value={caseRecord.remakeReason} />
+									)}
 									<div className="pt-2.5 border-t border-border/50 mt-2.5">
 										<p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">
 											Notes
@@ -1475,12 +1546,22 @@ export function CaseDetailView({
 												🚫 Cancel Case
 											</Button>
 										)}
+										{isRemakeable && (
+											<Button
+												size="sm"
+												variant="outline"
+												className="w-full text-xs font-medium"
+												onClick={() => setIsRemakeOpen(true)}
+											>
+												<RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Remake Case
+											</Button>
+										)}
 										{caseRecord.status === "cancelled" && (
 											<p className="text-xs text-muted-foreground font-semibold text-center py-1 bg-muted/40 border border-border/60 rounded-md">
 												🚫 This case has been cancelled.
 											</p>
 										)}
-										{![
+										{!isRemakeable && ![
 											"change_requested",
 											"client_reject",
 											"cancelled",
@@ -1549,10 +1630,7 @@ export function CaseDetailView({
 								onIntent={preloadDental3DViewer}
 							/>
 						)}
-						{(chatSide === "admin" ||
-							["submitted_to_client", "approved", "delivered"].includes(
-								caseRecord.status,
-							)) &&
+						{canSeeDesignOutput &&
 							(caseRecord.outputFile || previewFiles.length > 0) && (
 								<Card className="shadow-card bg-white">
 									<CardHeader className="py-2.5 px-4 border-b border-border/50">
@@ -2144,6 +2222,9 @@ export function CaseDetailView({
 								className="min-h-[110px] bg-gray-50 border border-gray-300 text-gray-900 placeholder:text-gray-400 focus-visible:ring-red-500 rounded-md"
 							/>
 						</div>
+						{cancelCharge && (
+							<CancelChargeField value={cancelCharge.percent} onChange={(percent) => setCancelCharge({ percent })} />
+						)}
 					</div>
 
 					<div className="flex justify-end gap-2 mt-2">
@@ -2157,7 +2238,7 @@ export function CaseDetailView({
 						</Button>
 						<Button
 							onClick={handleConfirmCancel}
-							disabled={isSubmitting}
+							disabled={isSubmitting || cancelCharge?.percent === null}
 							className="text-white bg-red-600 hover:bg-red-700 font-normal rounded-md"
 						>
 							{isSubmitting ? "Cancelling..." : "Yes, Cancel Case"}
@@ -2165,6 +2246,20 @@ export function CaseDetailView({
 					</div>
 				</DialogContent>
 			</Dialog>
+
+			{isRemakeOpen && (
+				<RemakeCaseDialog
+					caseId={caseRecord.id}
+					caseNumber={caseRecord.caseNumber}
+					serviceType={serviceType}
+					open
+					onOpenChange={setIsRemakeOpen}
+					onCreated={(remakeId) => router.push(`${backHref}/${remakeId}`)}
+				/>
+			)}
+			{isMillingEditOpen && (
+				<EditMillingFieldsDialog record={caseRecord} onClose={() => setIsMillingEditOpen(false)} />
+			)}
 
 			<Dialog open={isReferenceImagesOpen} onOpenChange={setIsReferenceImagesOpen}>
 				<DialogContent className="max-w-3xl w-[95vw] p-0 bg-black border-0 overflow-hidden">
@@ -2307,30 +2402,24 @@ interface MillingAssignmentView {
 	notes: string | null;
 	autoAdvanceToMilling: boolean;
 	productionAssignedAt: string;
+	productionAcceptedAt: string | null;
+	productionCost: string | null;
 }
 
 function MillingTab({
 	caseId,
+	caseNumber,
 	timeline,
 }: {
 	caseId: string;
+	caseNumber: string | null;
 	timeline: CaseActivity[];
 }) {
-	const queryClient = useQueryClient();
-	const [selectedCenterId, setSelectedCenterId] = useState("");
-	const [designNotes, setDesignNotes] = useState("");
-	const [reassigning, setReassigning] = useState(false);
+	const [assigning, setAssigning] = useState(false);
 
-	const { data, isLoading } = useQuery<{
+	const { data, isLoading, error } = useQuery<{
 		assignment: MillingAssignmentView | null;
-		recommendation: RoutingResult | null;
-		eligibleCenters: {
-			id: string;
-			name: string;
-			partnerRate: string;
-			unitType: string;
-			turnaroundDays: number | null;
-		}[];
+		blocked: string | null;
 	}>({
 		queryKey: ["case-milling-assign", caseId],
 		queryFn: async () => {
@@ -2344,34 +2433,6 @@ function MillingTab({
 		},
 	});
 
-	const assignMutation = useMutation({
-		mutationFn: async (centerId: string) => {
-			const res = await fetch(`/api/cases/${caseId}/milling-assign`, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					millingCenterId: centerId,
-					notes: designNotes || undefined,
-				}),
-			});
-			if (!res.ok)
-				throw new Error(
-					(await res.json().catch(() => ({}))).error || "Failed to assign",
-				);
-			return res.json();
-		},
-		onSuccess: () => {
-			toast.success("Case assigned to milling centre");
-			setReassigning(false);
-			setSelectedCenterId("");
-			queryClient.invalidateQueries({
-				queryKey: ["case-milling-assign", caseId],
-			});
-			queryClient.invalidateQueries({ queryKey: ["case", caseId] });
-		},
-		onError: (err: Error) => toast.error(err.message),
-	});
-
 	if (isLoading) {
 		return (
 			<div className="p-10 text-center text-muted-foreground text-xs">
@@ -2381,113 +2442,32 @@ function MillingTab({
 	}
 
 	const assignment = data?.assignment ?? null;
-	const recommendation = data?.recommendation ?? null;
-	const eligibleCenters = data?.eligibleCenters ?? [];
 	const millingActivities = timeline.filter((t) =>
 		t.action.startsWith("case.milling"),
 	);
 
 	return (
 		<div className="space-y-4">
-			{!assignment || reassigning ? (
+			{error ? (
+				<p role="alert" className="p-6 text-center text-xs text-muted-foreground">
+					{error.message}
+				</p>
+			) : !assignment ? (
 				<Card className="shadow-card">
 					<CardHeader className="py-2.5 px-4 border-b border-border/50">
 						<CardTitle className="text-sm font-semibold flex items-center gap-2">
 							<Factory className="h-4 w-4" />
-							{reassigning
-								? "Re-assign to a different centre"
-								: "Assign to Milling Centre"}
+							Not with a milling centre yet
 						</CardTitle>
 					</CardHeader>
-					<CardContent className="p-4 space-y-4">
-						{recommendation?.primary && (
-							<div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs">
-								<p className="font-semibold text-foreground">
-									Recommended: {recommendation.primary.center.name}
-								</p>
-								<p className="text-muted-foreground mt-0.5">
-									Current load: {recommendation.primary.currentLoad} active case
-									{recommendation.primary.currentLoad === 1 ? "" : "s"}
-									{recommendation.matchedRule
-										? ` · matched rule "${recommendation.matchedRule.name}"`
-										: ""}
-								</p>
-								{recommendation.fallback && (
-									<p className="text-muted-foreground mt-0.5">
-										Fallback: {recommendation.fallback.center.name}
-									</p>
-								)}
-								<Button
-									size="sm"
-									className="mt-2"
-									disabled={assignMutation.isPending}
-									onClick={() =>
-										assignMutation.mutate(recommendation.primary!.center.id)
-									}
-								>
-									Accept recommendation
-								</Button>
-							</div>
-						)}
-
-						<div className="space-y-2">
-							<Label className="text-xs">
-								{recommendation?.primary
-									? "Or pick a different centre"
-									: "Pick a milling centre"}
-							</Label>
-							<Select
-								value={selectedCenterId}
-								onValueChange={setSelectedCenterId}
-							>
-								<SelectTrigger className="h-9">
-									<SelectValue placeholder="Select an eligible centre" />
-								</SelectTrigger>
-								<SelectContent>
-									{eligibleCenters.map((c) => (
-										<SelectItem key={c.id} value={c.id}>
-											{c.name} · {c.partnerRate}/{c.unitType.replace("per_", "")}
-										</SelectItem>
-									))}
-									{eligibleCenters.length === 0 && (
-										<p className="text-xs p-2 text-muted-foreground">
-											No centre has this restoration enabled and priced under this flow yet.
-										</p>
-									)}
-								</SelectContent>
-							</Select>
-						</div>
-
-						<div className="space-y-2">
-							<Label className="text-xs">
-								Design notes for the milling centre (no client info)
-							</Label>
-							<Textarea
-								rows={3}
-								value={designNotes}
-								onChange={(e) => setDesignNotes(e.target.value)}
-								placeholder="Manufacturing instructions, material, shade, etc."
-							/>
-						</div>
-
-						<div className="flex gap-2">
-							<Button
-								size="sm"
-								disabled={!selectedCenterId || assignMutation.isPending}
-								onClick={() => assignMutation.mutate(selectedCenterId)}
-							>
-								{assignMutation.isPending ? "Assigning…" : "Assign"}
+					<CardContent className="p-4 text-xs">
+						{data?.blocked ? (
+							<p className="text-muted-foreground">{data.blocked}.</p>
+						) : (
+							<Button size="sm" onClick={() => setAssigning(true)}>
+								Select milling centre
 							</Button>
-							{reassigning && (
-								<Button
-									size="sm"
-									variant="ghost"
-									onClick={() => setReassigning(false)}
-								>
-									Cancel
-								</Button>
-							)}
-						</div>
+						)}
 					</CardContent>
 				</Card>
 			) : (
@@ -2515,6 +2495,20 @@ function MillingTab({
 								label="Assigned"
 								value={new Date(assignment.productionAssignedAt).toLocaleString()}
 							/>
+							<DetailRow
+								label="Centre's answer"
+								value={
+									assignment.productionAcceptedAt
+										? `Accepted ${new Date(assignment.productionAcceptedAt).toLocaleString()}`
+										: "Waiting for the centre to accept"
+								}
+							/>
+							{assignment.productionCost !== null && (
+								<DetailRow
+									label="Milling cost to Iconic"
+									value={`$${Number(assignment.productionCost).toFixed(2)}`}
+								/>
+							)}
 							{assignment.autoAdvanceToMilling && (
 								<DetailRow
 									label="Commitment"
@@ -2524,15 +2518,17 @@ function MillingTab({
 							{assignment.notes && (
 								<DetailRow label="Design notes" value={assignment.notes} />
 							)}
-							<Button
-								size="sm"
-								variant="outline"
-								className="mt-2 gap-1.5"
-								onClick={() => setReassigning(true)}
-							>
-								<RefreshCw className="h-3.5 w-3.5" /> Re-assign to a different
-								centre
-							</Button>
+							{!data?.blocked && (
+								<Button
+									size="sm"
+									variant="outline"
+									className="mt-2 gap-1.5"
+									onClick={() => setAssigning(true)}
+								>
+									<RefreshCw className="h-3.5 w-3.5" /> Move to a different
+									centre
+								</Button>
+							)}
 						</CardContent>
 					</Card>
 
@@ -2593,6 +2589,14 @@ function MillingTab({
 					)}
 				</CardContent>
 			</Card>
+			{assigning && (
+				<AssignMillingCenterDialog
+					caseId={caseId}
+					caseNumber={caseNumber}
+					open
+					onOpenChange={setAssigning}
+				/>
+			)}
 		</div>
 	);
 }

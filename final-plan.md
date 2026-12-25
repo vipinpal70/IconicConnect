@@ -52,7 +52,12 @@ Designing and milling are two separate assignments. They can go to the same cent
 
 - **Working days:** Design + Milling 7, Milling Only 5, Monday to Friday. One place in the code: `src/lib/milling/due-date.ts`.
 - **Which of a centre's prices applies:** designs and mills → its Design + Milling price; only designs → its Design Only price; only mills → its Milling Only price. When it has no price for that part alone, its Design + Milling price is used.
-- **Default milling prices** equal the design prices today. Set the real ones under the default price list before the first milled case is billed.
+  A centre that designs and mills costs its Design + Milling price in total: its design price for the design, the rest for the milling.
+- **Default milling prices** equal the design prices today and are switched off on a new database. Set the real ones and switch them on under the default price list; until then labs can't order that product milled.
+- **Monthly cost of a centre** counts the jobs it accepted and still holds. Work it did before a case was moved to another centre is not counted.
+- **Design by a centre** can only start after the scan is validated.
+- **Remake reason** is shown to Iconic staff only; the lab sees that a case is a remake and what it is charged.
+- **Delivery** stays out of scope: a centre only sets the status "Dispatched" and "Delivered".
 - Months are counted in UTC.
 
 ## 5. Problems found in the current code, fixed here

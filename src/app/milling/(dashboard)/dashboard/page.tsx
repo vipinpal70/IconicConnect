@@ -5,6 +5,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/ca
 import { Button } from "@/src/components/ui/button";
 import { Factory, PenTool, CheckCircle2, Truck, Package, AlertTriangle } from "lucide-react";
 import { useRouter } from "next/navigation";
+import type { Capacity } from "@/src/lib/milling/capacity-view";
+import { CapacityBar } from "@/src/components/milling/CapacityBar";
 import { dueDateTone, DUE_DATE_TONE_CLASSES } from "@/src/lib/milling/due-date";
 
 interface MillingMe {
@@ -24,20 +26,13 @@ interface DueSoonRow {
   overdue: boolean;
 }
 
-interface CapacityRow {
-  category: string;
-  subCategory: string;
-  used: number;
-  cap: number;
-}
-
 interface MillingDashboardData {
   buckets: Record<string, number>;
   currentLoad: number;
   designQueueCount: number;
   avgTatDays: number | null;
   dueSoon: DueSoonRow[];
-  capacity: CapacityRow[];
+  capacity: Capacity | null;
 }
 
 interface NotificationRow {
@@ -74,7 +69,7 @@ export default function MillingDashboardPage() {
 
   const buckets = dashboard?.buckets ?? {};
   const dueSoon = dashboard?.dueSoon ?? [];
-  const capacity = dashboard?.capacity ?? [];
+  const capacity = dashboard?.capacity;
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
@@ -169,25 +164,7 @@ export default function MillingDashboardPage() {
             <Card className="shadow-card">
               <CardHeader className="pb-2"><CardTitle className="text-base">Capacity this month</CardTitle></CardHeader>
               <CardContent className="space-y-3">
-                {capacity.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">No monthly capacity limits set on your services.</p>
-                ) : (
-                  capacity.map((row) => {
-                    const pct = row.cap > 0 ? Math.min(100, Math.round((row.used / row.cap) * 100)) : 0;
-                    const barColor = pct >= 100 ? "bg-red-500" : pct >= 80 ? "bg-amber-500" : "bg-emerald-500";
-                    return (
-                      <div key={`${row.category}-${row.subCategory}`}>
-                        <div className="flex justify-between text-xs mb-1">
-                          <span className="text-foreground font-medium">{row.subCategory}</span>
-                          <span className="text-muted-foreground">{row.used}/{row.cap}</span>
-                        </div>
-                        <div className="h-1.5 rounded-full bg-muted overflow-hidden">
-                          <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
+                {capacity && <CapacityBar capacity={capacity} />}
               </CardContent>
             </Card>
           </div>

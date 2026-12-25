@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/src/components/ui/select";
 import { getUsers, saveUsers, type LabUser } from "@/src/lib/labStore";
 import { ClientPriceListModal } from "@/src/components/ClientPriceListModal";
+import { addressLine } from "@/src/components/MillingFields";
 import type { PriceListEntryFull } from "@/src/lib/price-list-shared";
 import type { ServiceType } from "@/src/lib/case-status-mapping";
 import { fetchPriceListWithCache, invalidatePriceListCache } from "@/src/lib/price-list-cache";
@@ -31,6 +32,7 @@ interface Profile {
   email: string;
   phone: string;
   labName: string;
+  address: string | null;
   postalCode: string;
   city: string;
   state: string;
@@ -45,12 +47,23 @@ interface Profile {
     fullName: string | null;
     email: string;
     phone: string | null;
+    address: string | null;
+    postalCode: string | null;
     city: string | null;
     state: string | null;
     country: string | null;
     onBoardedAt: string | null;
   };
 }
+
+const ADDRESS_FIELDS = [
+  ["address", "Street address"],
+  ["city", "City"],
+  ["state", "State"],
+  ["postalCode", "Postal code"],
+  ["country", "Country"],
+] as const;
+type AddressDraft = Record<(typeof ADDRESS_FIELDS)[number][0], string>;
 
 export default function ProfilePage() {
   const router = useRouter();
@@ -137,7 +150,7 @@ export default function ProfilePage() {
     status: profile?.status || "—",
     onboardedAt: company?.onBoardedAt ? new Date(company.onBoardedAt).toLocaleDateString() : "—",
     id: profile?.id || "—",
-    location: [company?.city, company?.state, company?.country].filter(Boolean).join(", ") || "—",
+    location: addressLine(company) || "—",
     email: company?.email || "—",
     phone: company?.phone || "—",
     poc: company?.fullName || "—",
@@ -177,6 +190,32 @@ export default function ProfilePage() {
       toast.error(err.message || "Something went wrong");
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  // The lab's address, used for shipping milled cases. Only the lab's owner edits it.
+  const [addressDraft, setAddressDraft] = useState<AddressDraft | null>(null);
+  const [savingAddress, setSavingAddress] = useState(false);
+
+  const handleSaveAddress = async () => {
+    if (!profile?.id || !addressDraft) return;
+    setSavingAddress(true);
+    try {
+      const res = await fetch(`/api/admin/members/${profile.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(addressDraft),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload.error || "Failed to save the address");
+      setProfile((prev) => prev ? { ...prev, ...addressDraft } : prev);
+      invalidateProfileCache();
+      toast.success("Address saved");
+      setAddressDraft(null);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Something went wrong");
+    } finally {
+      setSavingAddress(false);
     }
   };
 
@@ -287,12 +326,43 @@ export default function ProfilePage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
         {/* Company Details */}
         <Card className="shadow-card border-border/50">
-          <CardHeader className="py-2.5 px-4 bg-muted/20 border-b border-border/50">
+          <CardHeader className="py-2.5 px-4 bg-muted/20 border-b border-border/50 flex flex-row items-center justify-between">
             <CardTitle className="text-xs font-semibold uppercase text-muted-foreground">Company Details</CardTitle>
+            {profile?.role === "client" && !addressDraft && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="gap-1.5 h-7 text-xs"
+                onClick={() => setAddressDraft({
+                  address: profile.address ?? "", city: profile.city ?? "", state: profile.state ?? "",
+                  postalCode: profile.postalCode ?? "", country: profile.country ?? "",
+                })}
+              >
+                <Pencil className="h-3 w-3" /> Edit address
+              </Button>
+            )}
           </CardHeader>
           <CardContent className="p-3.5 space-y-3">
             <Detail icon={<Building2 className="h-3.5 w-3.5" />} label="Company" value={displayProfile.company} />
-            <Detail icon={<MapPin className="h-3.5 w-3.5" />} label="Location" value={displayProfile.location} />
+            {addressDraft ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {ADDRESS_FIELDS.map(([key, label]) => (
+                    <div key={key} className={`space-y-1.5 ${key === "address" ? "sm:col-span-2" : ""}`}>
+                      <Label htmlFor={`lab-${key}`} className="text-xs font-semibold text-muted-foreground">{label}</Label>
+                      <Input id={`lab-${key}`} className="h-8 text-xs" value={addressDraft[key]} onChange={(e) => setAddressDraft({ ...addressDraft, [key]: e.target.value })} />
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[11px] text-muted-foreground">Milled cases are shipped here unless a case has its own address.</p>
+                <div className="flex gap-2">
+                  <Button size="sm" className="h-8 text-xs" onClick={handleSaveAddress} disabled={savingAddress}>{savingAddress ? "Saving..." : "Save"}</Button>
+                  <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setAddressDraft(null)} disabled={savingAddress}>Cancel</Button>
+                </div>
+              </div>
+            ) : (
+              <Detail icon={<MapPin className="h-3.5 w-3.5" />} label="Address" value={displayProfile.location} />
+            )}
             <Detail icon={<Mail className="h-3.5 w-3.5" />} label="POC Email" value={displayProfile.email} />
             <Detail icon={<Phone className="h-3.5 w-3.5" />} label="POC Phone" value={displayProfile.phone} />
             <Detail icon={<User className="h-3.5 w-3.5" />} label="Primary POC" value={displayProfile.poc} />

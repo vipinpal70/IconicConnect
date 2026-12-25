@@ -10,8 +10,9 @@ import { Label } from "@/src/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/src/components/ui/select";
 import { Textarea } from "@/src/components/ui/textarea";
 import { MillingStatusBadge, type MillingStatus } from "@/src/components/MillingStatusBadge";
-import { INTERNAL_STATUS_LABELS, type CaseTimelineEvent } from "@/src/db/schema/case";
-import { millingStatusEnum } from "@/src/db/schema/milling";
+import { INTERNAL_STATUS_LABELS } from "@/src/db/schema/case";
+import { nextMillingStep } from "@/src/lib/case-rules";
+import { AnswerJobCard } from "@/src/components/milling/AnswerJobCard";
 import { ArrowLeft, Ban, Download, PauseCircle, Upload, MessageSquareWarning, Truck, PenTool } from "lucide-react";
 import { toast } from "sonner";
 
@@ -46,17 +47,6 @@ function notesLabel(record: Pick<MillingCaseDetail, "isDesignCentre" | "isProduc
   return "Design notes from Iconic";
 }
 
-// The status dropdown never offers an earlier stage than the one already
-// recorded — milling-portal-plan.md §6 #1. Forward skips (e.g. straight to
-// "Delivered") stay allowed, since some centres genuinely don't track every
-// intermediate stage separately; only walking backward is disallowed.
-function forwardStatusOptions(current: MillingStatus | null): MillingStatus[] {
-  const all = millingStatusEnum.enumValues;
-  if (!current) return [...all];
-  const currentIndex = all.indexOf(current);
-  return all.filter((_, i) => i >= currentIndex);
-}
-
 interface MillingCaseDetail {
   caseId: string;
   caseNumber: string | null;
@@ -80,7 +70,12 @@ interface MillingCaseDetail {
   outputNote: string | null;
   files: CaseFileRow[];
   previewFiles: PreviewFileRow[];
-  timeline: CaseTimelineEvent[];
+  timeline: { id: string; label: string; actionAt: string }[];
+  details: { label: string; value: string }[];
+  labNotes: string | null;
+  sharedImages: { id: string; fileName: string; fileUrl: string }[];
+  needsDesignAnswer: boolean;
+  needsMillingAnswer: boolean;
 }
 
 async function fetchJson<T>(url: string): Promise<T> {
@@ -114,7 +109,6 @@ export default function MillingCaseDetailPage({ params }: { params: Promise<{ id
   const outputInputRef = useRef<HTMLInputElement>(null);
   const previewInputRef = useRef<HTMLInputElement>(null);
 
-  const [status, setStatus] = useState<MillingStatus | null>(null);
   const [carrier, setCarrier] = useState<"UPS" | "FedEx" | "DHL">("UPS");
   const [tracking, setTracking] = useState("");
   const [eta, setEta] = useState("");
@@ -254,7 +248,7 @@ export default function MillingCaseDetailPage({ params }: { params: Promise<{ id
     );
   }
 
-  const currentStatus = status ?? record.millingStatus;
+  const nextStep = nextMillingStep(record.millingStatus);
   const isOnHold = record.status === "on_hold";
   const isCancelled = record.status === "cancelled";
   const isDesignActionable = record.isDesignCentre && ["allocated_to_designer", "in_progress", "client_feedback"].includes(record.status);
@@ -296,6 +290,17 @@ export default function MillingCaseDetailPage({ params }: { params: Promise<{ id
         </div>
       )}
 
+      {(record.needsDesignAnswer || record.needsMillingAnswer) && (
+        <AnswerJobCard
+          caseId={id}
+          leg={record.needsDesignAnswer ? "design" : "milling"}
+          onAnswered={(accepted) => {
+            invalidate();
+            if (!accepted) router.push("/milling/cases"); // the case is no longer theirs
+          }}
+        />
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <Card className="shadow-card lg:col-span-1">
           <CardHeader className="pb-2"><CardTitle className="text-base">Case specs</CardTitle></CardHeader>
@@ -305,10 +310,30 @@ export default function MillingCaseDetailPage({ params }: { params: Promise<{ id
             <Row k="Model required" v={record.modelRequired ? "Yes" : "No"} />
             <Row k="Teeth" v={record.toothNumbers.length ? `#${record.toothNumbers.join(", #")}` : "—"} />
             <Row k="Due" v={record.dueDate ? new Date(record.dueDate).toLocaleDateString() : "—"} />
+            {record.details.map((d) => <Row key={d.label} k={d.label} v={d.value} />)}
             <div className="pt-2 border-t border-border">
               <p className="text-muted-foreground mb-1">{notesLabel(record)}</p>
-              <p className="text-foreground">{record.notes || "—"}</p>
+              <p className="text-foreground whitespace-pre-wrap break-words">{record.notes || "—"}</p>
             </div>
+            {record.labNotes && (
+              <div className="pt-2 border-t border-border">
+                <p className="text-muted-foreground mb-1">Notes from the lab</p>
+                <p className="text-foreground whitespace-pre-wrap break-words">{record.labNotes}</p>
+              </div>
+            )}
+            {record.sharedImages.length > 0 && (
+              <div className="pt-2 border-t border-border">
+                <p className="text-muted-foreground mb-1">Reference images</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {record.sharedImages.map((f) => (
+                    <a key={f.id} href={f.fileUrl} target="_blank" rel="noreferrer">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={f.fileUrl} alt={f.fileName} className="w-full aspect-square object-cover rounded-md border border-border" />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="pt-2 border-t border-border">
               <p className="text-muted-foreground mb-1">Ship to</p>
               <p className="text-foreground">{record.shipToName ?? "—"}</p>
@@ -339,7 +364,7 @@ export default function MillingCaseDetailPage({ params }: { params: Promise<{ id
                 </div>
               )}
 
-              {record.status === "allocated_to_designer" && (
+              {record.status === "allocated_to_designer" && !record.needsDesignAnswer && (
                 <Button disabled={designStatusMutation.isPending} onClick={() => designStatusMutation.mutate("in_progress")}>
                   Start Design
                 </Button>
@@ -499,23 +524,18 @@ export default function MillingCaseDetailPage({ params }: { params: Promise<{ id
           <Card className="shadow-card lg:col-span-2">
             <CardHeader className="pb-2"><CardTitle className="text-base">Production status</CardTitle></CardHeader>
             <CardContent className="space-y-3">
-              <div className="flex items-end gap-3 flex-wrap">
-                <div className="space-y-2 flex-1 min-w-56">
-                  <Label>Update status</Label>
-                  <Select value={currentStatus ?? undefined} onValueChange={(v) => setStatus(v as MillingStatus)}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {forwardStatusOptions(record.millingStatus).map((s) => (
-                        <SelectItem key={s} value={s}>{INTERNAL_STATUS_LABELS[s]}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <p className="text-[11px] text-muted-foreground">Only forward moves are offered — a case can&apos;t be walked back to an earlier stage from here.</p>
-                </div>
-                <Button disabled={statusMutation.isPending || !currentStatus || isOnHold || isCancelled} onClick={() => currentStatus && statusMutation.mutate(currentStatus)}>
-                  {statusMutation.isPending ? "Saving…" : "Save status"}
-                </Button>
-              </div>
+              {record.needsMillingAnswer ? (
+                <p className="text-sm text-muted-foreground">Accept this job above to start updating its status.</p>
+              ) : nextStep ? (
+                <>
+                  <Button disabled={statusMutation.isPending || isOnHold || isCancelled} onClick={() => statusMutation.mutate(nextStep)}>
+                    {statusMutation.isPending ? "Saving…" : `Mark as ${INTERNAL_STATUS_LABELS[nextStep]}`}
+                  </Button>
+                  <p className="text-[11px] text-muted-foreground">Steps are done one at a time and can&apos;t be undone from here.</p>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">All steps are done.</p>
+              )}
             </CardContent>
           </Card>
         )}
@@ -592,7 +612,7 @@ export default function MillingCaseDetailPage({ params }: { params: Promise<{ id
                     <div className="w-2 h-2 rounded-full bg-primary mt-1.5" />
                     <div>
                       <p className="text-sm text-foreground">{t.label}</p>
-                      <p className="text-xs text-muted-foreground">{new Date(t.actionAt).toLocaleString()} · {t.actor}</p>
+                      <p className="text-xs text-muted-foreground">{new Date(t.actionAt).toLocaleString()}</p>
                     </div>
                   </div>
                 ))

@@ -34,6 +34,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import type { InvoiceWithClient } from "@/src/lib/invoice"
+import { isMilled } from "@/src/lib/case-rules"
 import { hasModelAddOn } from "@/src/lib/case-hierarchy"
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -541,8 +542,8 @@ export default function BillingPage() {
                                 <td className="p-2.5 text-muted-foreground">
                                   <div className="flex items-center gap-1.5">
                                     {getCaseLabel(c)}
-                                    {c.serviceType === "design_milling" && (
-                                      <span title="Design + Milling" className="inline-flex items-center justify-center h-4 w-4 rounded-full bg-primary/10 text-primary shrink-0">
+                                    {isMilled(c.serviceType) && (
+                                      <span title={c.serviceType === "milling_only" ? "Milling Only" : "Design + Milling"} className="inline-flex items-center justify-center h-4 w-4 rounded-full bg-primary/10 text-primary shrink-0">
                                         <Factory className="h-2.5 w-2.5" />
                                       </span>
                                     )}
@@ -555,7 +556,14 @@ export default function BillingPage() {
                                   </span>
                                 </td>
                                 <td className="p-2.5 text-muted-foreground whitespace-nowrap">{new Date(c.createdAt).toLocaleDateString()}</td>
-                                <td className="p-2.5 text-right font-medium whitespace-nowrap">${c.price.toFixed(2)}</td>
+                                <td className="p-2.5 text-right font-medium whitespace-nowrap">
+                                  ${c.price.toFixed(2)}
+                                  {c.chargePercent !== null && (
+                                    <span className="block text-[10px] font-normal text-muted-foreground">
+                                      {c.status === "cancelled" ? `cancelled, ${c.chargePercent}% charged` : c.chargePercent === 0 ? "free remake" : `${c.chargePercent}% charged`}
+                                    </span>
+                                  )}
+                                </td>
                               </tr>
                             )
                           })}

@@ -44,6 +44,8 @@ import { CASE_APPROVAL_CHECKLIST as QC_CHECKLIST } from "@/src/lib/case-approval
 import { STAFF_STATUS_FILTERS, describeSince, findStatusFilter, readCaseListLink, rowMatchesSince, type CaseListSince } from "@/src/lib/case-status-groups";
 import { toast } from "sonner";
 import { AddCaseDialog } from "@/src/components/AddCaseDialog";
+import { CancelChargeField } from "@/src/components/CancelChargeField";
+import { hasMillingStarted } from "@/src/lib/case-rules";
 import { AssignMillingCenterDialog } from "@/src/components/AssignMillingCenterDialog";
 import { AssignDesignPartnerDialog } from "@/src/components/AssignDesignPartnerDialog";
 import { HoldImagesField, type PendingHoldImage } from "@/src/components/HoldImagesField";
@@ -366,6 +368,8 @@ export default function AdminCasesPage() {
 	const [pendingCaseAction, setPendingCaseAction] =
 		useState<CaseActionDialogState>(null);
 	const [caseActionReason, setCaseActionReason] = useState("");
+	// Set when milling had started, so cancelling needs a charge; `percent` is null until chosen
+	const [cancelCharge, setCancelCharge] = useState<{ percent: number | null } | null>(null);
 	const [holdReasonSelect, setHoldReasonSelect] = useState("");
 	const [holdImagesPending, setHoldImagesPending] = useState<PendingHoldImage[]>([]);
 	const [isUploadingHoldImages, setIsUploadingHoldImages] = useState(false);
@@ -642,6 +646,7 @@ export default function AdminCasesPage() {
 			designCenterName: string | null;
 			productionCenterId: string | null;
 			millingCenterName: string | null;
+			productionAcceptedAt: string | null;
 			millingStatus: string | null;
 			autoAdvanceToMilling: boolean | null;
 		}>
@@ -659,12 +664,13 @@ export default function AdminCasesPage() {
 	const millingByCaseId = useMemo(() => {
 		const map = new Map<
 			string,
-			{ designCenterName: string | null; millingCenterName: string | null; millingStatus: string | null; autoAdvanceToMilling: boolean | null }
+			{ designCenterName: string | null; millingCenterName: string | null; waiting: boolean; millingStatus: string | null; autoAdvanceToMilling: boolean | null }
 		>();
 		for (const row of millingCasesData ?? []) {
 			map.set(row.id, {
 				designCenterName: row.designCenterName,
 				millingCenterName: row.millingCenterName,
+				waiting: row.millingStatus === "ready_for_milling" && !row.productionAcceptedAt,
 				millingStatus: row.millingStatus,
 				autoAdvanceToMilling: row.autoAdvanceToMilling,
 			});
@@ -794,7 +800,7 @@ export default function AdminCasesPage() {
 		caseId: string,
 		patch: Record<string, string | number | boolean | null | PendingHoldImage[]>,
 		successMessage: string,
-	) => {
+	): Promise<boolean> => {
 		setUpdatingId(caseId);
 		try {
 			const res = await fetch(`/api/cases/${caseId}`, {
@@ -806,6 +812,7 @@ export default function AdminCasesPage() {
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
+				if (err.code === "charge_required") setCancelCharge((current) => current ?? { percent: null });
 				throw new Error(err.error || "Failed to update case");
 			}
 			toast.success(successMessage);
@@ -817,9 +824,11 @@ export default function AdminCasesPage() {
 					.then((r) => r.data);
 				if (updated) setOpenCase(updated);
 			}
+			return true;
 		} catch (err: unknown) {
 			const msg = err instanceof Error ? err.message : "Something went wrong";
 			toast.error(msg);
+			return false;
 		} finally {
 			setUpdatingId(null);
 		}
@@ -889,6 +898,8 @@ export default function AdminCasesPage() {
 	) => {
 		setPendingCaseAction({ caseId, action, caseNumber, clientId });
 		setCaseActionReason("");
+		const status = data.data.find((c) => c.id === caseId)?.status ?? "";
+		setCancelCharge(action === "cancel" && hasMillingStarted(status) ? { percent: null } : null);
 		setHoldReasonSelect("");
 		setApproveChecklist({});
 		setHoldImagesPending([]);
@@ -1018,12 +1029,14 @@ export default function AdminCasesPage() {
 		if (pendingCaseAction.action === "hold" && holdImagesPending.length > 0) {
 			patch.holdImages = holdImagesPending;
 		}
-		await handleUpdate(
+		if (pendingCaseAction.action === "cancel" && cancelCharge) patch.chargePercent = cancelCharge.percent;
+		const updated = await handleUpdate(
 			pendingCaseAction.caseId,
 			patch,
 			actionConfig.successMessage,
 		);
-		closeCaseActionDialog();
+		// A cancel that was refused stays open: it may need a charge
+		if (updated || pendingCaseAction.action !== "cancel") closeCaseActionDialog();
 	};
 
 	// Onboarding Preference forms details
@@ -1580,6 +1593,7 @@ export default function AdminCasesPage() {
 														{(caseItem.serviceType === "design_milling" || caseItem.serviceType === "milling_only") && millingByCaseId.get(caseItem.id)?.millingCenterName && (
 															<p className="text-[10px] text-muted-foreground mt-1">
 																→ {millingByCaseId.get(caseItem.id)?.millingCenterName}
+																{caseItem.status === "ready_for_milling" && millingByCaseId.get(caseItem.id)?.waiting ? " (not accepted yet)" : ""}
 															</p>
 														)}
 													</td>
@@ -2647,6 +2661,9 @@ export default function AdminCasesPage() {
 								)}
 							</div>
 						)}
+					{pendingCaseAction?.action === "cancel" && cancelCharge && (
+						<CancelChargeField value={cancelCharge.percent} onChange={(percent) => setCancelCharge({ percent })} />
+					)}
 					<div className="flex justify-end gap-2 mt-3">
 						<Button
 							variant="ghost"
@@ -2659,6 +2676,7 @@ export default function AdminCasesPage() {
 						<Button
 							disabled={
 								updatingId === pendingCaseAction?.caseId ||
+								(pendingCaseAction?.action === "cancel" && cancelCharge?.percent === null) ||
 								(pendingCaseAction
 									? pendingCaseAction.action === "hold"
 										? !holdReasonSelect ||

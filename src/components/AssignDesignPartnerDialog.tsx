@@ -20,14 +20,9 @@ import {
 } from "@/src/components/ui/select";
 import { Factory } from "lucide-react";
 import { toast } from "sonner";
+import { CentreSummary, ShareWithCentre, type CentreOption, type SharingChoice, type SharingInfo } from "@/src/components/CentreJobFields";
 
-interface EligibleCenter {
-	id: string;
-	name: string;
-	partnerRate: string;
-	unitType: string;
-	turnaroundDays: number | null;
-}
+type EligibleCenter = CentreOption & { canMill: boolean };
 
 interface QcOption {
 	id: string;
@@ -65,10 +60,12 @@ export function AssignDesignPartnerDialog({
 	const [selectedQcId, setSelectedQcId] = useState("");
 	const [notes, setNotes] = useState("");
 	const [autoAdvance, setAutoAdvance] = useState(false);
+	const [shareEdit, setShareEdit] = useState<SharingChoice | null>(null);
 
-	const { data, isLoading } = useQuery<{
+	const { data, isLoading, error } = useQuery<{
 		eligibleCenters: EligibleCenter[];
 		canAutoAdvance: boolean;
+		sharing: SharingInfo;
 	}>({
 		queryKey: ["case-design-assign", caseId],
 		enabled: open,
@@ -91,8 +88,10 @@ export function AssignDesignPartnerDialog({
 				body: JSON.stringify({
 					centerId: selectedCenterId,
 					qcId: selectedQcId,
-					autoAdvanceToMilling: autoAdvance,
+					autoAdvanceToMilling: autoAdvance && canAutoAdvance,
 					notes: notes || undefined,
+					shareNotes: share.notes,
+					shareReferenceFileIds: share.fileIds,
 				}),
 			});
 			if (!res.ok)
@@ -107,6 +106,7 @@ export function AssignDesignPartnerDialog({
 					? "Design partner assigned. The case stays On Hold until you resume it."
 					: "Case assigned to design partner",
 			);
+			queryClient.invalidateQueries({ queryKey: ["case-design-assign", caseId] });
 			queryClient.invalidateQueries({ queryKey: ["admin-cases"] });
 			queryClient.invalidateQueries({ queryKey: ["admin-milling-cases-list"] });
 			onAssigned?.();
@@ -121,16 +121,19 @@ export function AssignDesignPartnerDialog({
 			setSelectedQcId("");
 			setNotes("");
 			setAutoAdvance(false);
+			setShareEdit(null);
 		}
 		onOpenChange(v);
 	};
 
 	const eligibleCenters = data?.eligibleCenters ?? [];
-	const canAutoAdvance = serviceType === "design_milling" && (data?.canAutoAdvance ?? false);
+	const selected = eligibleCenters.find((c) => c.id === selectedCenterId);
+	const canAutoAdvance = serviceType === "design_milling" && (data?.canAutoAdvance ?? false) && (selected?.canMill ?? false);
+	const share = shareEdit ?? { notes: data?.sharing.notes ?? false, fileIds: data?.sharing.fileIds ?? [] };
 
 	return (
 		<Dialog open={open} onOpenChange={handleClose}>
-			<DialogContent className="sm:max-w-md" onClick={(e) => e.stopPropagation()}>
+			<DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
 				<DialogHeader>
 					<DialogTitle className="flex items-center gap-2 text-sm">
 						<Factory className="h-4 w-4" />
@@ -140,6 +143,8 @@ export function AssignDesignPartnerDialog({
 
 				{isLoading ? (
 					<p className="text-xs text-muted-foreground py-6 text-center">Loading…</p>
+				) : error ? (
+					<p role="alert" className="text-xs text-muted-foreground py-6 text-center">{error.message}</p>
 				) : (
 					<div className="space-y-4 mt-1">
 						<div className="space-y-1.5">
@@ -151,11 +156,12 @@ export function AssignDesignPartnerDialog({
 								<SelectContent>
 									{eligibleCenters.map((c) => (
 										<SelectItem key={c.id} value={c.id}>
-											{c.name} · {c.partnerRate}/{c.unitType.replace("per_", "")}
+											{c.name} · ${c.cost.toFixed(2)} design{c.canMill ? " · can also mill" : ""}
 										</SelectItem>
 									))}
 								</SelectContent>
 							</Select>
+							{selected && <CentreSummary centre={selected} />}
 							{eligibleCenters.length === 0 && (
 								<p className="text-[11px] text-muted-foreground">
 									No centre has this restoration enabled and priced for design under this flow yet.
@@ -196,6 +202,8 @@ export function AssignDesignPartnerDialog({
 								</span>
 							</label>
 						)}
+
+						<ShareWithCentre info={data?.sharing} value={share} onChange={setShareEdit} />
 
 						<div className="space-y-1.5">
 							<Label className="text-xs">Notes for the design partner (no client info)</Label>

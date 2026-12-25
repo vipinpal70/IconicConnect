@@ -3,7 +3,7 @@ import { db } from '@/src/db'
 import { cases } from '@/src/db/schema/case'
 import { profiles } from '@/src/db/schema/profile'
 import { millingCaseAssignments, millingCenters } from '@/src/db/schema/milling'
-import { eq, desc } from 'drizzle-orm'
+import { eq, desc, ne } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { requireAdmin } from '@/src/lib/milling/admin-guard'
 
@@ -32,6 +32,8 @@ export async function GET() {
         designCenterName: designCenters.name,
         productionCenterId: millingCaseAssignments.productionCenterId,
         millingCenterName: millingCenters.name,
+        designAcceptedAt: millingCaseAssignments.designAcceptedAt,
+        productionAcceptedAt: millingCaseAssignments.productionAcceptedAt,
         autoAdvanceToMilling: millingCaseAssignments.autoAdvanceToMilling,
         carrier: millingCaseAssignments.carrier,
         trackingNumber: millingCaseAssignments.trackingNumber,
@@ -42,7 +44,7 @@ export async function GET() {
       .leftJoin(millingCaseAssignments, eq(millingCaseAssignments.caseId, cases.id))
       .leftJoin(millingCenters, eq(millingCenters.id, millingCaseAssignments.productionCenterId))
       .leftJoin(designCenters, eq(designCenters.id, millingCaseAssignments.designCenterId))
-      .where(eq(cases.serviceType, 'design_milling'))
+      .where(ne(cases.serviceType, 'design_only'))
       .orderBy(desc(cases.createdAt))
 
     return NextResponse.json({ data: rows })

@@ -11,6 +11,8 @@ import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { StatusBadge } from "@/src/components/StatusBadge";
 import { Plus, Search, FileArchive, Download, Upload, X, FileBox, UserPlus, ClipboardCheck, ShieldCheck, RefreshCw, MessageSquare, Factory, PauseCircle, Undo2, Ban } from "lucide-react";
+import { CancelChargeField } from "@/src/components/CancelChargeField";
+import { hasMillingStarted, isMilled } from "@/src/lib/case-rules";
 import { AssignMillingCenterDialog } from "@/src/components/AssignMillingCenterDialog";
 import { downloadCSV, extractCaseTeethInfo } from "@/src/lib/export-csv";
 import { formatModelSummary, getOrderedTeeth, hasImplantTeeth, isModelCategory } from "@/src/lib/case-hierarchy";
@@ -539,6 +541,8 @@ export default function CasesPage() {
   const [selectedQcId, setSelectedQcId] = useState<string>("");
   const [pendingCaseAction, setPendingCaseAction] = useState<CaseActionDialogState>(null);
   const [caseActionReason, setCaseActionReason] = useState("");
+  // Set when milling had started, so cancelling needs a charge; `percent` is null until chosen
+  const [cancelCharge, setCancelCharge] = useState<{ percent: number | null } | null>(null);
   const [holdReasonSelect, setHoldReasonSelect] = useState("");
   const [holdImagesPending, setHoldImagesPending] = useState<PendingHoldImage[]>([]);
   const [isUploadingHoldImages, setIsUploadingHoldImages] = useState(false);
@@ -617,6 +621,7 @@ export default function CasesPage() {
         return true;
       } else {
         const err = await res.json();
+        if (err.code === "charge_required") setCancelCharge((current) => current ?? { percent: null });
         toast.error(err.error || "Failed to update case");
         return false;
       }
@@ -633,6 +638,8 @@ export default function CasesPage() {
   const openCaseActionDialog = (caseId: string, action: CaseActionType, caseNumber?: string | null, clientId?: string) => {
     setPendingCaseAction({ caseId, action, caseNumber, clientId });
     setCaseActionReason("");
+    const status = cases.find((c) => c.id === caseId)?.status ?? "";
+    setCancelCharge(action === "cancel" && hasMillingStarted(status) ? { percent: null } : null);
     setHoldReasonSelect("");
     setApproveChecklist({});
     setHoldImagesPending([]);
@@ -689,15 +696,19 @@ export default function CasesPage() {
         }
         const { data: updatedCase } = await res.json();
         const skipsClientReview = updatedCase?.serviceType === "design_milling";
+        // Already sent to milling when the centre that designed it was also chosen to mill it
+        const needsMillingCentrePick = skipsClientReview && updatedCase?.status === "internal_qc";
 
         toast.success(
-          skipsClientReview
+          needsMillingCentrePick
             ? "QC checklist complete — select a milling centre to continue"
-            : actionConfig.successMessage
+            : skipsClientReview
+              ? "QC checklist complete — sent to the assigned centre for milling"
+              : actionConfig.successMessage
         );
         fetchCases();
         closeCaseActionDialog();
-        if (skipsClientReview && updatedCase) {
+        if (needsMillingCentrePick && updatedCase) {
           setAssignMillingCase(updatedCase);
         }
       } catch (err: unknown) {
@@ -737,6 +748,7 @@ export default function CasesPage() {
     if (pendingCaseAction.action === "hold" && holdImagesPending.length > 0) {
       patch.holdImages = holdImagesPending;
     }
+    if (pendingCaseAction.action === "cancel" && cancelCharge) patch.chargePercent = cancelCharge.percent;
     const updated = await handleUpdate(pendingCaseAction.caseId, patch, actionConfig.successMessage);
     if (updated) closeCaseActionDialog();
   };
@@ -1110,7 +1122,8 @@ export default function CasesPage() {
   const approvableCases = useMemo(() => {
     if (!canBulkApprove) return [];
     return filtered.filter((c) => {
-      if (c.status !== "internal_qc") return false;
+      // A milled case needs its QC checklist and then a milling centre, so it can't be approved in bulk
+      if (c.status !== "internal_qc" || isMilled(c.serviceType)) return false;
       if (activeUserRole === "admin") return true;
       return c.qcId === activeUserId && c.designerId !== activeUserId;
     });
@@ -1520,6 +1533,7 @@ export default function CasesPage() {
                         : "—";
 
                       const isMutating = updatingId === c.id;
+                      const needsDesign = c.serviceType !== "milling_only";
 
                       /**
                        * ROLE FLAGS
@@ -1666,13 +1680,13 @@ export default function CasesPage() {
                                         className="h-7 text-[10px] px-2 py-0.5 font-semibold  uppercase tracking-wider bg-emerald-600 hover:bg-emerald-700 text-white border-none shadow-sm">
                                         <ShieldCheck className="h-3 w-3 mr-1" />Validate
                                       </Button>
-                                      <AllocateMenu designers={designers} qcs={qcs} disabled={isMutating} onPick={(dId) => handleUpdate(c.id, { designerId: dId }, "Allocated designer to case")} />
+                                      {needsDesign && <AllocateMenu designers={designers} qcs={qcs} disabled={isMutating} onPick={(dId) => handleUpdate(c.id, { designerId: dId }, "Allocated designer to case")} />}
                                     </>
                                   )}
-                                  {c.status === "scan_not_verified" && (
+                                  {needsDesign && c.status === "scan_not_verified" && (
                                     <AllocateMenu designers={designers} qcs={qcs} disabled={isMutating} onPick={(dId) => handleUpdate(c.id, { designerId: dId }, "Allocated designer to case")} />
                                   )}
-                                  {(c.status === "scan_verified" || c.status === "allocated_to_designer" || c.status === "in_progress") && (
+                                  {needsDesign && (c.status === "scan_verified" || c.status === "allocated_to_designer" || c.status === "in_progress") && (
                                     !c.designerId ? (
                                       <AllocateMenu designers={designers} qcs={qcs} disabled={isMutating} onPick={(dId) => handleUpdate(c.id, { designerId: dId }, "Allocated designer to case")} />
                                     ) : (
@@ -1732,8 +1746,8 @@ export default function CasesPage() {
                                         className="h-7 text-[10px] px-2 py-0.5 font-semibold  uppercase tracking-wider bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm">
                                         <RefreshCw className="h-3 w-3 mr-1" /> Resume Case
                                       </Button>
-                                      <AllocateMenu designers={designers} qcs={qcs} disabled={isMutating} label="Re-allocate"
-                                        onPick={(mId, role) => handleUpdate(c.id, role === "qc" ? { qcId: mId } : { designerId: mId }, role === "qc" ? "Re-allocated QC lead to on-hold case" : "Allocated designer to on-hold case")} />
+                                      {needsDesign && <AllocateMenu designers={designers} qcs={qcs} disabled={isMutating} label="Re-allocate"
+                                        onPick={(mId, role) => handleUpdate(c.id, role === "qc" ? { qcId: mId } : { designerId: mId }, role === "qc" ? "Re-allocated QC lead to on-hold case" : "Allocated designer to on-hold case")} />}
                                     </>
                                   )}
                                 </>
@@ -1764,7 +1778,7 @@ export default function CasesPage() {
                                   )}
 
                                   {/* Self-allocate as designer when no designer is assigned */}
-                                  {!c.designerId && (c.status === "scan_received" || c.status === "scan_verified" || c.status === "on_hold") && (
+                                  {needsDesign && !c.designerId && (c.status === "scan_received" || c.status === "scan_verified" || c.status === "on_hold") && (
                                     <Button size="sm" disabled={isMutating}
                                       onClick={() => handleUpdate(c.id, { designerId: activeUserId }, "Allocated case to yourself as designer")}
                                       className="h-7 text-[10px] px-2 py-0.5 font-semibold uppercase tracking-wider bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm inline-flex items-center gap-1 whitespace-nowrap shrink-0">
@@ -1774,7 +1788,7 @@ export default function CasesPage() {
                                   )}
 
                                   {/* Allocate or re-allocate to a specific designer/QC */}
-                                  {(c.status === "scan_received" || c.status === "scan_verified" || c.status === "on_hold" || c.status === "client_reject" || c.status === "client_feedback" || c.status === "change_requested") && (
+                                  {needsDesign && (c.status === "scan_received" || c.status === "scan_verified" || c.status === "on_hold" || c.status === "client_reject" || c.status === "client_feedback" || c.status === "change_requested") && (
                                     <AllocateMenu
                                       designers={designers}
                                       qcs={qcs}
@@ -1792,7 +1806,7 @@ export default function CasesPage() {
                                   )}
 
                                   {/* Self-assign as QC when no QC is assigned yet */}
-                                  {!c.qcId && (c.status === "scan_verified" || c.status === "allocated_to_designer" || c.status === "in_progress" || c.status === "internal_qc") && (
+                                  {needsDesign && !c.qcId && (c.status === "scan_verified" || c.status === "allocated_to_designer" || c.status === "in_progress" || c.status === "internal_qc") && (
                                     <Button size="sm" variant="outline" disabled={isMutating}
                                       onClick={() => handleUpdate(c.id, { qcId: activeUserId }, "Assigned yourself as QC")}
                                       className="h-7 text-[10px] px-2 py-0.5 font-semibold  uppercase tracking-wider bg-emerald-600 hover:bg-emerald-700 text-white border-none shadow-sm">
@@ -1900,7 +1914,7 @@ export default function CasesPage() {
                                   )}
 
                                   {/* Step 2: Allocate to Self (if scan is verified and no designer is allocated yet) */}
-                                  {isDesigner && !c.designerId && c.status === "scan_verified" && (
+                                  {needsDesign && isDesigner && !c.designerId && c.status === "scan_verified" && (
                                     <Button size="sm" disabled={isMutating}
                                       onClick={() => handleUpdate(c.id, { designerId: activeUserId }, "Allocated case to yourself")}
                                       className="h-7 text-[10px] px-2 py-0.5 font-semibold uppercase tracking-wider bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm inline-flex items-center gap-1 whitespace-nowrap shrink-0">
@@ -2009,7 +2023,7 @@ export default function CasesPage() {
                                 <span className="text-[11px] text-green-600 font-semibold px-1">Completed</span>
                               )}
 
-                              {c.status === "internal_qc" && c.serviceType === "design_milling" && (isAdmin || isQc || isDesigner) && (
+                              {((c.status === "internal_qc" && c.serviceType === "design_milling") || (c.status === "scan_verified" && !needsDesign)) && (isAdmin || isQc || isDesigner) && (
                                 <Button
                                   size="sm"
                                   variant="outline"
@@ -2168,12 +2182,16 @@ export default function CasesPage() {
               )}
             </div>
           )}
+          {pendingCaseAction?.action === "cancel" && cancelCharge && (
+            <CancelChargeField value={cancelCharge.percent} onChange={(percent) => setCancelCharge({ percent })} />
+          )}
           <div className="flex justify-end gap-2 mt-4">
             <Button variant="ghost" onClick={closeCaseActionDialog} className="text-white hover:bg-zinc-800"
               disabled={updatingId === pendingCaseAction?.caseId}>Cancel</Button>
             <Button
               disabled={
                 updatingId === pendingCaseAction?.caseId ||
+                (pendingCaseAction?.action === "cancel" && cancelCharge?.percent === null) ||
                 (pendingCaseAction
                   ? pendingCaseAction.action === "hold"
                     ? !holdReasonSelect || isUploadingHoldImages || (holdReasonSelect === "Other (please specify)" && !caseActionReason.trim())

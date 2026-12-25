@@ -29,6 +29,8 @@ import { uploadFileInChunks } from "@/src/lib/upload-utils";
 import type { ServiceType } from "@/src/lib/case-status-mapping";
 import { HOLD_REASONS, canClientCancelCase } from "@/src/lib/case-utils";
 import { CASE_HIERARCHY, isImplantFamily, initialSubTypeData, buildEnabledKeySet, isCategoryAvailable, isFieldOptionEnabled, formatModelSummary, getOrderedTeeth, hasImplantTeeth, isModelCategory } from "@/src/lib/case-hierarchy";
+import { EMPTY_MILLING_FIELDS, MillingFields, addressLine, millingPayload, type MillingFieldsValue } from "@/src/components/MillingFields";
+import { isMilled } from "@/src/lib/case-rules";
 import type { PriceListEntryFull } from "@/src/lib/price-list-shared";
 
 const HOLDABLE_STATUSES = ["scan_received", "scan_not_verified", "scan_verified"];
@@ -49,6 +51,7 @@ interface BulkRow {
   teeth: number[];
   toothSystem: "USA" | "FDI";
   notes: string;
+  milling: MillingFieldsValue;
   uploadProgress: number;
   uploadedUrl: string | null;
   isUploading: boolean;
@@ -486,6 +489,9 @@ export default function CasesPage() {
   const [crownBridgeTeeth, setCrownBridgeTeeth] = useState<number[]>([]);
   const [toothSystem, setToothSystem] = useState<"USA" | "FDI">("USA");
   const [notes, setNotes] = useState("");
+  const [milling, setMilling] = useState<MillingFieldsValue>(EMPTY_MILLING_FIELDS);
+  // Undefined until the profile is loaded
+  const [labAddress, setLabAddress] = useState<string>();
   const [singleFile, setSingleFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -566,6 +572,7 @@ export default function CasesPage() {
       if (!response.ok) return
       const profile = await response.json()
       if (typeof profile.labName === 'string') setLabName(profile.labName)
+      setLabAddress(addressLine(profile.lab ?? profile))
     }
     fetchProfile();
 
@@ -898,8 +905,10 @@ export default function CasesPage() {
         teeth,
         toothSystem,
         notes,
+        milling: milling.details,
         ...(isImplantFamily(category) && subTypeData.caseType2 !== "None" ? { crownBridgeTeeth } : {}),
       },
+      ...millingPayload(milling),
       uploadedFile,
       referenceImages,
       preferredTeethLibrary,
@@ -919,6 +928,7 @@ export default function CasesPage() {
         toast.success("Case submitted successfully!");
         setUploadOpen(false);
         setNotes("");
+        setMilling(EMPTY_MILLING_FIELDS);
         setTeeth([]);
         setCrownBridgeTeeth([]);
         setModelRequired(null);
@@ -973,6 +983,7 @@ export default function CasesPage() {
         teeth: [],
         toothSystem: "USA",
         notes: "",
+        milling: EMPTY_MILLING_FIELDS,
         uploadProgress: 0,
         uploadedUrl: null,
         isUploading: true,
@@ -1039,7 +1050,9 @@ export default function CasesPage() {
         teeth: row.teeth,
         toothSystem: row.toothSystem,
         notes: row.notes,
+        milling: row.milling.details,
       },
+      ...millingPayload(row.milling),
       uploadedFile: row.uploadedFile,
     }));
 
@@ -1762,6 +1775,8 @@ export default function CasesPage() {
                       </>
                     )}
 
+                    {isMilled(serviceType) && <MillingFields value={milling} onChange={setMilling} labAddress={labAddress} />}
+
                     <div className="space-y-2">
                       <Label>Additional Notes</Label>
                       <Textarea placeholder="Special instructions, shade reference, occlusion notes…" value={notes} onChange={(e) => setNotes(e.target.value)} />
@@ -2061,6 +2076,9 @@ export default function CasesPage() {
                                       )}
                                   </>
                                 )}
+                                {isMilled(row.serviceType) && (
+                                  <MillingFields value={row.milling} onChange={(v) => updateBulkRow(i, { milling: v })} labAddress={labAddress} idPrefix={`bulk-${row.caseId}`} />
+                                )}
                                 <Textarea
                                   value={row.notes}
                                   onChange={(e) => updateBulkRow(i, { notes: e.target.value })}
@@ -2097,6 +2115,7 @@ export default function CasesPage() {
                     className="mt-4 data-[state=inactive]:hidden"
                   >
                     <ThreeShapeImport
+                      labAddress={labAddress}
                       onSubmitted={() => {
                                         fetchCases();
                       }}

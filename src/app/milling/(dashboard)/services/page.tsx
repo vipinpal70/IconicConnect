@@ -14,7 +14,6 @@ interface CatalogRow {
   subCategory: string;
   unitType: string;
   partnerRate: string;
-  monthlyCapacity: number | null;
   turnaroundDays: number | null;
   isActive: boolean;
 }
@@ -105,14 +104,14 @@ export default function MillingServicesPage() {
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="border-b border-border">
-                          {["Service", "Unit", "Your Rate", "Turnaround", "Monthly Capacity", "Status"].map((h) => (
+                          {["Service", "Unit", "Your Rate", "Turnaround", "Status"].map((h) => (
                             <th key={h} className="text-left px-4 py-3 text-xs font-medium text-muted-foreground whitespace-nowrap">{h}</th>
                           ))}
                         </tr>
                       </thead>
                       <tbody>
                         {rows.length === 0 ? (
-                          <tr><td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">No services on this flow yet.</td></tr>
+                          <tr><td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">No services on this flow yet.</td></tr>
                         ) : rows.map((row) => (
                           <tr key={row.id} className="border-b border-border last:border-0 hover:bg-muted/40">
                             <td className="px-4 py-3">
@@ -122,7 +121,6 @@ export default function MillingServicesPage() {
                             <td className="px-4 py-3 text-muted-foreground">{UNIT_LABELS[row.unitType] ?? row.unitType}</td>
                             <td className="px-4 py-3 text-foreground font-medium">${Number(row.partnerRate).toFixed(2)}</td>
                             <td className="px-4 py-3 text-muted-foreground">{row.turnaroundDays ? `${row.turnaroundDays}d` : "—"}</td>
-                            <td className="px-4 py-3 text-muted-foreground">{row.monthlyCapacity ?? "No cap"}</td>
                             <td className="px-4 py-3">
                               <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${row.isActive ? "bg-emerald-50 text-emerald-700 border border-emerald-100" : "bg-gray-100 text-gray-600 border border-gray-200"}`}>
                                 {row.isActive ? "Active" : "Inactive"}
