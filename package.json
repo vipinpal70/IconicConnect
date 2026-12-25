@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev -p 4000",
+    "prebuild": "patch-package --error-on-fail",
     "build": "next build",
     "start": "next start -p 4000",
     "lint": "eslint",
@@ -30,7 +31,7 @@
     "r2:retention": "tsx src/lib/queue/r2-retention-task.ts",
     "r2:retention:dry": "tsx src/lib/queue/r2-retention-task.ts --dry-run",
     "r2:retention:schedule": "tsx src/lib/queue/r2-retention-scheduler.ts",
-    "postinstall": "patch-package",
+    "postinstall": "patch-package --error-on-fail",
     "db:backup": "bash scripts/backup-db.sh",
     "db:backup:r2": "bash scripts/local-r2-backup.sh",
     "server:up": "docker compose -f docker-compose.dev.yml up -d --wait && npm run db:migrate && npm run build && pm2 startOrReload ecosystem.config.js --update-env && pm2 save",
