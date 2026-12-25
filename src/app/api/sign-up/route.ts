@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
     body.labName = clip(body.labName, 150)
     body.title = clip(body.title, 100)
     body.postalCode = clip(body.postalCode, 20)
-    body.address = clip(body.address, 300)
+    body.address = clip(body.address, 255)
     body.city = clip(body.city, 100)
     body.state = clip(body.state, 100)
     body.country = clip(body.country, 100)

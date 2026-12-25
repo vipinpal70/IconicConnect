@@ -259,6 +259,10 @@ function isAllowedPath(role: string | undefined, pathname: string, createdBy: st
 
   if (!role) return false
 
+  // A lab saves its own name, phone and address here. The handler refuses any record but the person's own, and
+  // only takes role and status from an admin. Nothing below it (credentials) and not the list.
+  if ((role === 'client' || role === 'subuser') && /^\/api\/admin\/members\/[0-9a-f-]{36}$/i.test(pathname)) return true
+
   switch (role) {
     case 'admin':
       return (

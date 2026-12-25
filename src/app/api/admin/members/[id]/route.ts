@@ -22,7 +22,7 @@ type MemberUpdateData = {
 }
 
 // The lab's address: where its milled cases go
-const ADDRESS_LIMITS = { address: 300, city: 100, state: 100, postalCode: 20, country: 100 } as const
+const ADDRESS_LIMITS = { address: 255, city: 100, state: 100, postalCode: 20, country: 100 } as const
 type AddressUpdate = Partial<Record<keyof typeof ADDRESS_LIMITS, string | null>>
 
 type AuthMetadataUpdate = {
