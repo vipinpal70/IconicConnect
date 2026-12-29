@@ -163,6 +163,7 @@ export const cases = pgTable('cases', {
   submittedToClientAt: tstz('submitted_to_client_at'),
   startTime: tstz('started_at'),
   deliveredTime: tstz('completed_at'),
+  rejectedAt: tstz('rejected_at'), // set while the case is rejected: its chat closes 48 hours later
   tat: integer('tat_minutes'), // minutes (completed - started)
   dueDate: tstz('due_date'),
 

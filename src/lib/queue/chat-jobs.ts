@@ -13,7 +13,7 @@ import { chatQueue, connection } from './client'
 
 /**
  * Work that follows a case chat message, off the request path:
- *   - `email`: sent once the message can no longer be edited or deleted, with its final text;
+ *   - `email`: sent a couple of minutes after the message, with its text at that moment;
  *   - `attachment-cleanup`: removes the stored file of a deleted message.
  * Jobs carry ids and keys only, never message text.
  */
@@ -38,8 +38,8 @@ export const scheduleChatEmail = (messageId: string) =>
   enqueue({ kind: 'email', messageId }, `chat-email-${messageId}`, CHAT_EMAIL_DELAY_MS)
 
 /**
- * Tells everyone on the case about a new message: open chats now, everyone else in-app now and by email once
- * it can no longer change. Never throws: the message is already saved.
+ * Tells everyone on the case about a new message: open chats now, everyone else in-app now and by email a
+ * couple of minutes later. Never throws: the message is already saved.
  */
 export async function announceChatMessage(
   caseRecord: typeof cases.$inferSelect,

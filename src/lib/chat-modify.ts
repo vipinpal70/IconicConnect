@@ -7,7 +7,10 @@ import { notifications } from '@/src/db/schema/notification'
 import type { Profile } from '@/src/db/schema/profile'
 import { logActivity } from '@/src/lib/activity-log'
 import { canAccessCaseChat, chatNotificationText, resolveCaseChatParticipantIds } from '@/src/lib/chat'
-import { CASE_ACTION_PREFIXES, CHAT_MODIFY_GRACE_MS, CHAT_MODIFY_WINDOW_MS, isCaseActionLine } from '@/src/lib/chat-rules'
+import {
+  CASE_ACTION_PREFIXES, CHAT_CLOSE_AFTER_APPROVAL_MS, CHAT_CLOSE_AFTER_REJECTION_MS, CHAT_MODIFY_GRACE_MS,
+  CHAT_MODIFY_WINDOW_MS, isCaseActionLine,
+} from '@/src/lib/chat-rules'
 import { NotificationType } from '@/src/lib/notifications/notification-events'
 import { publishChat } from '@/src/lib/live/chat'
 import { notificationsChanged } from '@/src/lib/notifications/changed'
@@ -15,7 +18,7 @@ import { isRemovableUploadKey, scheduleAttachmentCleanup } from '@/src/lib/queue
 
 /**
  * Editing and deleting case chat messages. Every rule (sender, time window, not deleted, not a case-action
- * line, chat not locked) is part of the UPDATE's WHERE clause, so nothing can change between the check and
+ * line, chat not closed) is part of the UPDATE's WHERE clause, so nothing can change between the check and
  * the write. Only when no row matched do we look up why, to give a useful answer.
  */
 
@@ -32,16 +35,24 @@ const ALLOWED_AGE_SECONDS = (CHAT_MODIFY_WINDOW_MS + CHAT_MODIFY_GRACE_MS) / 100
 // clock_timestamp(), not now(): now() is frozen at the start of the transaction
 const withinWindow = sql<boolean>`${chatMessages.createdAt} > clock_timestamp() - make_interval(secs => ${ALLOWED_AGE_SECONDS}::int)`
 const hasAttachment = sql<boolean>`exists (select 1 from files f where f.message_id = chat_messages.id)`
-const chatOpen = sql<boolean>`exists (select 1 from cases c where c.id = chat_messages.case_id and c.status <> 'client_reject')`
+// chatState() in SQL: no date counts as closed, and admins can always write
+const recent = (column: 'completed_at' | 'rejected_at', ms: number) =>
+  sql`coalesce(c.${sql.raw(column)} > clock_timestamp() - make_interval(secs => ${ms / 1000}::int), false)`
+const chatOpen = (profile: Pick<Profile, 'role'>) => profile.role === 'admin'
+  ? sql<boolean>`true`
+  : sql<boolean>`exists (select 1 from cases c where c.id = chat_messages.case_id and case
+      when c.status in ('approved', 'delivered') then ${recent('completed_at', CHAT_CLOSE_AFTER_APPROVAL_MS)}
+      when c.status = 'client_reject' then ${recent('rejected_at', CHAT_CLOSE_AFTER_REJECTION_MS)}
+      else true end)`
 
-function modifiable(caseId: string, messageId: string, senderId: string): SQL {
+function modifiable(caseId: string, messageId: string, sender: Pick<Profile, 'id' | 'role'>): SQL {
   return and(
     eq(chatMessages.id, messageId),
     eq(chatMessages.caseId, caseId),
-    eq(chatMessages.senderId, senderId),
+    eq(chatMessages.senderId, sender.id),
     sql`${chatMessages.deletedAt} is null`,
     withinWindow,
-    chatOpen,
+    chatOpen(sender),
     ...CASE_ACTION_PREFIXES.map((p) => sql`not starts_with(${chatMessages.messageText}, ${p}::text)`),
   )!
 }
@@ -65,27 +76,27 @@ async function announceChange(caseRecord: typeof cases.$inferSelect) {
 }
 
 /** Why the UPDATE matched nothing. */
-async function explain(tx: Tx, caseId: string, messageId: string, senderId: string): Promise<ChatModifyError> {
+async function explain(tx: Tx, caseId: string, messageId: string, viewer: Pick<Profile, 'id' | 'role'>): Promise<ChatModifyError> {
   const [row] = await tx
     .select({
       senderId: chatMessages.senderId,
       deletedAt: chatMessages.deletedAt,
       text: chatMessages.messageText,
       inWindow: withinWindow,
-      open: chatOpen,
+      open: chatOpen(viewer),
     })
     .from(chatMessages)
     .where(and(eq(chatMessages.id, messageId), eq(chatMessages.caseId, caseId)))
     .limit(1)
   if (!row) return new ChatModifyError(404, 'not_found', 'Message not found')
-  if (row.senderId !== senderId) return new ChatModifyError(403, 'not_sender', 'You can only change your own messages')
+  if (row.senderId !== viewer.id) return new ChatModifyError(403, 'not_sender', 'You can only change your own messages')
   if (row.deletedAt) return new ChatModifyError(409, 'deleted', 'This message was already deleted')
-  if (!row.open) return new ChatModifyError(409, 'chat_locked', 'Chat is disabled because this case has been rejected')
+  if (!row.open) return new ChatModifyError(409, 'chat_closed', 'This chat is closed: messages can no longer be changed')
   if (isCaseActionLine(row.text)) {
     return new ChatModifyError(409, 'case_action', 'This message records a case action and cannot be changed')
   }
   if (!row.inWindow) {
-    return new ChatModifyError(409, 'window_closed', 'Messages can only be changed within 2 minutes of sending')
+    return new ChatModifyError(409, 'window_closed', 'Messages can only be changed within 1 hour of sending')
   }
   return new ChatModifyError(409, 'attachment', 'A message with an attachment cannot be edited, only deleted')
 }
@@ -111,9 +122,9 @@ export async function editChatMessage(profile: Profile, caseId: string, messageI
     const [updated] = await tx
       .update(chatMessages)
       .set({ messageText: text, editedAt: sql`clock_timestamp()` })
-      .where(and(modifiable(caseId, messageId, profile.id), sql`not ${hasAttachment}`))
+      .where(and(modifiable(caseId, messageId, profile), sql`not ${hasAttachment}`))
       .returning()
-    if (!updated) throw await explain(tx, caseId, messageId, profile.id)
+    if (!updated) throw await explain(tx, caseId, messageId, profile)
     const changed = await tx
       .update(notifications)
       .set({ message: chatNotificationText(profile.fullName, text) })
@@ -133,9 +144,9 @@ export async function deleteChatMessage(profile: Profile, caseId: string, messag
     const [deleted] = await tx
       .update(chatMessages)
       .set({ messageText: '', deletedAt: sql`clock_timestamp()` })
-      .where(modifiable(caseId, messageId, profile.id))
+      .where(modifiable(caseId, messageId, profile))
       .returning({ createdAt: chatMessages.createdAt })
-    if (!deleted) throw await explain(tx, caseId, messageId, profile.id)
+    if (!deleted) throw await explain(tx, caseId, messageId, profile)
     const removedFiles = await tx.delete(files).where(eq(files.messageId, messageId)).returning({ key: files.r2Key })
     const removed = await tx
       .delete(notifications)

@@ -6,7 +6,7 @@
  * The job queue, email and R2 are faked. Creates throwaway users and a case and removes them. Never point
  * this at production.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const session = vi.hoisted(() => ({ userId: null as string | null }))
 const queue = vi.hoisted(() => ({ add: vi.fn(async () => ({ id: 'test' })) }))
@@ -171,14 +171,14 @@ describe.runIf(enabled)('case chat edit / delete (database)', async () => {
     expect((await row(id)).messageText).toBe('in case one')
   })
 
-  it('closes after 2 minutes (plus a few seconds of grace for a last-moment click)', async () => {
+  it('closes after 1 hour (plus a few seconds of grace for a last-moment click)', async () => {
     const id = await send('lab', 'timed')
-    await age(id, 119)
+    await age(id, 3599)
     expect((await edit('lab', id, 'just in time')).status).toBe(200)
-    await age(id, 122) // the buttons are gone, but a click already on its way still counts
+    await age(id, 3602) // the buttons are gone, but a click already on its way still counts
     expect(await view('lab', id)).toMatchObject({ canEdit: false, canDelete: false, msLeft: 0 })
     expect((await edit('lab', id, 'in the grace period')).status).toBe(200)
-    await age(id, 126)
+    await age(id, 3606)
     expect(await edit('lab', id, 'too late')).toMatchObject({ status: 409, body: { code: 'window_closed' } })
     expect(await remove('lab', id)).toMatchObject({ status: 409, body: { code: 'window_closed' } })
     expect((await row(id)).messageText).toBe('in the grace period')
@@ -235,20 +235,94 @@ describe.runIf(enabled)('case chat edit / delete (database)', async () => {
     expect(queue.add).not.toHaveBeenCalled()
   })
 
-  it('keeps case-action lines and rejected cases locked', async () => {
+  it('keeps case-action lines locked', async () => {
     const action = await send('lab', '[CHANGE REQUEST]: thinner margins')
     expect(await edit('lab', action, 'x')).toMatchObject({ status: 409, body: { code: 'case_action' } })
     expect(await remove('lab', action)).toMatchObject({ status: 409, body: { code: 'case_action' } })
+  })
 
-    const id = await send('lab', 'before rejection')
-    await db.update(cases).set({ status: 'client_reject' as never }).where(eq(cases.id, caseId))
-    try {
-      expect(await edit('lab', id, 'x')).toMatchObject({ status: 409, body: { code: 'chat_locked' } })
-      expect(await remove('lab', id)).toMatchObject({ status: 409, body: { code: 'chat_locked' } })
-      expect(await view('lab', id)).toMatchObject({ canEdit: false, canDelete: false })
-    } finally {
-      await db.update(cases).set({ status: 'in_progress' as never }).where(eq(cases.id, caseId))
+  describe('closing', () => {
+    const trySend = async (key: string) => {
+      as(key)
+      const res = await thread.POST(json('POST', { messageText: `try ${key}` }), { params: Promise.resolve({ id: caseId }) })
+      return { status: res.status, body: await res.json() }
     }
+    /** The case as if it got this status `minutes` ago (null: date unknown). */
+    const finish = (status: string, minutes: number | null) => {
+      const at = minutes === null ? null : sql`clock_timestamp() - make_interval(mins => ${minutes}::int)`
+      const rejected = status === 'client_reject'
+      return db.update(cases).set({ status, deliveredTime: rejected ? null : at, rejectedAt: rejected ? at : null } as never).where(eq(cases.id, caseId))
+    }
+    const put = async (key: string, body: unknown) => {
+      as(key)
+      const res = await caseRoute.PUT(json('PUT', body), { params: Promise.resolve({ id: caseId }) })
+      expect(res.status).toBe(200)
+      return (await db.select().from(cases).where(eq(cases.id, caseId)))[0]
+    }
+    const state = async (key: string, params = '') => ((await load(key, params)).body as unknown as { chat: Record<string, unknown> }).chat
+
+    beforeAll(() => makeUser('admin', 'admin', 'admin_portal'))
+    afterEach(() => db.update(cases).set({ status: 'in_progress', deliveredTime: null, rejectedAt: null } as never).where(eq(cases.id, caseId)))
+
+    for (const [status, hours] of [['approved', 24], ['delivered', 24], ['client_reject', 48]] as const) {
+      it(`${status}: open for ${hours} hours, then read-only for everyone but admins`, async () => {
+        const mine = { lab: await send('lab', 'a'), designer: await send('designer', 'b'), admin: await send('admin', 'c') }
+        await finish(status, hours * 60 - 5)
+        for (const key of ['lab', 'member', 'designer', 'admin']) {
+          expect((await trySend(key)).status, key).toBe(200)
+          expect(await state(key)).toMatchObject({ closed: false, canSend: true })
+        }
+        // Five minutes before closing, a message can be changed for five minutes, not an hour (admins: an hour)
+        expect((await view('lab', mine.lab)).msLeft).toBeLessThanOrEqual(5 * 60_000)
+        expect((await view('admin', mine.admin)).msLeft).toBeGreaterThan(50 * 60_000)
+        expect((await edit('lab', mine.lab, 'a2')).status).toBe(200)
+
+        const { cursor } = (await load('lab')).body
+        for (const minutes of [hours * 60 + 1, null]) {
+          await finish(status, minutes)
+          for (const key of ['lab', 'member', 'designer']) {
+            expect(await trySend(key), key).toMatchObject({ status: 409, body: { code: 'chat_closed' } })
+            expect(await state(key)).toMatchObject({ closed: true, canSend: false, dated: minutes !== null })
+          }
+          for (const key of ['lab', 'designer'] as const) {
+            expect(await view(key, mine[key])).toMatchObject({ canEdit: false, canDelete: false })
+            expect(await edit(key, mine[key], 'x')).toMatchObject({ status: 409, body: { code: 'chat_closed' } })
+            expect(await remove(key, mine[key])).toMatchObject({ status: 409, body: { code: 'chat_closed' } })
+          }
+          expect(await state('admin')).toMatchObject({ closed: true, canSend: true })
+          expect((await trySend('admin')).status).toBe(200)
+          expect((await edit('admin', mine.admin, 'c2')).status).toBe(200)
+          expect(await edit('admin', mine.lab, 'x')).toMatchObject({ status: 403, body: { code: 'not_sender' } })
+        }
+        // An open page asks only for changes: that answer says it too
+        expect(await state('lab', `?since=${cursor}`)).toMatchObject({ closed: true, canSend: false })
+        expect((await trySend('otherLab')).status).toBe(403)
+      })
+    }
+
+    it('stays open on hold and after cancelling', async () => {
+      for (const status of ['on_hold', 'cancelled']) {
+        await finish(status, null)
+        for (const key of ['lab', 'designer', 'admin']) expect((await trySend(key)).status, `${status} ${key}`).toBe(200)
+      }
+    })
+
+    it('records when a case is rejected: once, cleared when it goes back to design, new the next time', async () => {
+      await finish('submitted_to_client', null)
+      const first = await put('lab', { status: 'client_reject', clientMassage: 'wrong tooth' })
+      expect(first.rejectedAt!.getTime()).toBeGreaterThan(Date.now() - 60_000)
+      expect((await trySend('lab')).status).toBe(200)
+
+      await finish('client_reject', 60 * 60)
+      const old = await put('admin', { status: 'client_reject', rejectReason: 'again' })
+      expect(old.rejectedAt!.getTime()).toBeLessThan(Date.now() - 59 * 3_600_000)
+      expect((await trySend('lab')).status).toBe(409)
+
+      expect((await put('admin', { status: 'allocated_to_designer' })).rejectedAt).toBeNull()
+      expect((await trySend('lab')).status).toBe(200)
+      expect((await put('admin', { status: 'client_reject' })).rejectedAt!.getTime()).toBeGreaterThan(Date.now() - 60_000)
+      await db.delete(chatMessages).where(and(eq(chatMessages.caseId, caseId), sql`${chatMessages.messageText} like '[CASE REJECTED]:%'`))
+    })
   })
 
   it('in-app notifications follow the message: updated on edit, removed on delete', async () => {
@@ -265,7 +339,7 @@ describe.runIf(enabled)('case chat edit / delete (database)', async () => {
     expect((await notes(unrelated)).every((n) => n.message === 'Chat lab: another message')).toBe(true)
   })
 
-  it('emails wait until the message can no longer change: final text, and nothing if deleted', async () => {
+  it('emails wait a little: the text of that moment, and nothing if deleted by then', async () => {
     const id = await send('lab', 'draft wording')
     expect(queueEmail).not.toHaveBeenCalled()
     expect(queue.add).toHaveBeenCalledWith('email', { kind: 'email', messageId: id }, expect.objectContaining({ delay: CHAT_EMAIL_DELAY_MS }))

@@ -37,7 +37,7 @@ function errorResponse(error: unknown) {
   return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 })
 }
 
-/** PATCH { messageText }: the sender edits a message, within 2 minutes of sending it. */
+/** PATCH { messageText }: the sender edits a message, within 1 hour of sending it. */
 export async function PATCH(req: NextRequest, { params }: Context) {
   try {
     const profile = await requireProfile()
@@ -51,7 +51,7 @@ export async function PATCH(req: NextRequest, { params }: Context) {
   }
 }
 
-/** DELETE: the sender deletes a message, within 2 minutes of sending it. Everyone sees a placeholder. */
+/** DELETE: the sender deletes a message, within 1 hour of sending it. Everyone sees a placeholder. */
 export async function DELETE(_req: NextRequest, { params }: Context) {
   try {
     const profile = await requireProfile()

@@ -53,6 +53,7 @@ type CaseUpdateData = {
   deliveredTime?: Date | null
   tat?: number | null
   submittedToClientAt?: Date | null
+  rejectedAt?: Date | null
   autoApproved?: boolean
   designerId?: string | null
   qcId?: string | null
@@ -483,6 +484,12 @@ export async function PUT(
     if (updateData.status === 'internal_qc' && caseRecord.status === 'submitted_to_client') {
       updateData.submittedToClientAt = null
     }
+    // Rejection time: starts the 48 hours after which the case chat closes. Only on a real change of
+    // status, so that saving a rejected case again doesn't start them over
+    if (updateData.status && updateData.status !== caseRecord.status) {
+      if (updateData.status === 'client_reject') updateData.rejectedAt = new Date()
+      else if (caseRecord.status === 'client_reject') updateData.rejectedAt = null
+    }
 
     // Hold images (hold_images-plan.md §4.2/§5): only meaningful alongside an
     // authorized `on_hold` transition, inserted in the same DB transaction as
@@ -539,8 +546,8 @@ export async function PUT(
       return NextResponse.json({ error: 'No updates permitted or values provided to set' }, { status: 400 });
     }
 
-    // A lab rejecting its case: the reason also goes into the case chat. Written here, with the rejection
-    // itself, because a rejected case accepts no more chat messages.
+    // A lab rejecting its case: the reason also goes into the case chat. Written here, together with the
+    // rejection itself, so that one can't be saved without the other.
     const rejectionReason = isLabRole(profile.role) && updateData.status === 'client_reject' && typeof body.clientMassage === 'string'
       ? body.clientMassage.trim()
       : '';
