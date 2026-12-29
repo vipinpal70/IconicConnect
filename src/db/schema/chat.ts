@@ -15,7 +15,7 @@ export const chatMessages = pgTable('chat_messages', {
   fileType: text('file_type'),
   fileSize: text('file_size'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
-  // Migration 0063: the sender may edit or delete a message for 2 minutes.
+  // Migration 0063: the sender may edit or delete a message for a while after sending it (chat-rules.ts).
   editedAt: timestamp('edited_at', { withTimezone: true }),
   /** Set when the sender deleted it; text and file are erased (DB check), the row stays as a placeholder. */
   deletedAt: timestamp('deleted_at', { withTimezone: true }),

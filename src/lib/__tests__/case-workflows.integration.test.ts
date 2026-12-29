@@ -160,7 +160,10 @@ describe.runIf(process.env.SUPPORT_DB_TEST === '1')('case workflows (database)',
     expect((await ok(call('lab', caseRoute.GET, 'GET', { id }))).outputFile).toBeNull()
     expect(await labCanUseKey(lab, design)).toBe(false)
     expect(told('lab').at(-1)).toMatch(/status updated/)
+    expect((await row(id)).deliveredAt).toBeNull()
     await ok(step('centreB', id, 'delivered'))
+    // Its chat closes 24 hours after this
+    expect(Date.now() - (await row(id)).deliveredAt!.getTime()).toBeLessThan(60_000)
     const seen = await ok(call('lab', caseRoute.GET, 'GET', { id }))
     expect(seen.outputFile).toBe(OUTPUT)
     expect(await labCanUseKey(lab, design)).toBe(true)

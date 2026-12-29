@@ -4,14 +4,14 @@ import { cases } from '@/src/db/schema/case'
 import { chatMessages } from '@/src/db/schema/chat'
 import { profiles } from '@/src/db/schema/profile'
 import { canAccessCaseChat } from '@/src/lib/chat'
-import { chatModifyState } from '@/src/lib/chat-rules'
+import { chatModifyState, chatState, chatWriteLeftMs } from '@/src/lib/chat-rules'
 
 type Msg = typeof chatMessages.$inferSelect
 
 export interface ChatViewer {
   id: string
-  /** The case was rejected by the lab, so nothing in the chat can change. */
-  chatLocked: boolean
+  /** How much longer they can write in this chat (chat-rules.ts). */
+  writeLeftMs: number
 }
 
 /**
@@ -43,7 +43,7 @@ export function toChatPayload(m: Msg, senderName: string | null, viewer: ChatVie
       deleted,
       text: m.messageText,
       hasAttachment,
-      chatLocked: viewer.chatLocked,
+      writeLeftMs: viewer.writeLeftMs,
       ageMs,
     }),
   }
@@ -64,7 +64,13 @@ export async function openChat(caseId: string, userId: string) {
   const [row] = await db
     .select({
       caseRecord: cases,
-      profile: { id: profiles.id, role: profiles.role, createdBy: profiles.createdBy },
+      profile: profiles,
+      // By the database clock, like the edit window. Null when the date isn't known. Unlike created_at, these
+      // dates are written by the app, in UTC
+      closingSinceMs: sql<number | null>`extract(epoch from (clock_timestamp() at time zone 'UTC') - case
+        when ${cases.status} = 'client_reject' then ${cases.rejectedAt}
+        when ${cases.serviceType} <> 'design_only' then ${cases.deliveredAt}
+        else ${cases.deliveredTime} end) * 1000`.mapWith(Number),
       // Taken before the messages are read, so nothing committed meanwhile is skipped
       cursor: sql<string>`(extract(epoch from clock_timestamp() - make_interval(secs => ${CURSOR_OVERLAP_SECONDS}::int)) * 1000)::bigint::text`,
     })
@@ -74,10 +80,15 @@ export async function openChat(caseId: string, userId: string) {
     .limit(1)
   if (!row) return { status: 404 as const }
   if (!canAccessCaseChat(row.caseRecord, row.profile)) return { status: 403 as const }
+  const { caseRecord, profile } = row
+  const chat = chatState(caseRecord, row.closingSinceMs, profile.role)
   return {
     status: 200 as const,
     cursor: row.cursor,
-    viewer: { id: userId, chatLocked: row.caseRecord.status === 'client_reject' } satisfies ChatViewer,
+    caseRecord,
+    profile,
+    chat,
+    viewer: { id: userId, writeLeftMs: chatWriteLeftMs(chat, profile.role) } satisfies ChatViewer,
   }
 }
 

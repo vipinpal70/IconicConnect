@@ -6,11 +6,9 @@ import { isLabRole } from '@/src/lib/case-access';
 import { isSafeStoredFileUrl } from '@/src/lib/security/safe-url';
 import { labCanUseFileUrl, labOf } from '@/src/lib/storage-access';
 import { loadChatChanges, loadChatPage, openChat, toChatPayload } from '@/src/lib/chat-messages';
-import { profiles } from '@/src/db/schema/profile';
-import { cases } from '@/src/db/schema/case';
-import { eq } from 'drizzle-orm';
+import { chatClosedText } from '@/src/lib/chat-rules';
 import { createClient } from '@/src/lib/supabase/server';
-import { canAccessCaseChat, markCaseChatRead } from '@/src/lib/chat';
+import { markCaseChatRead } from '@/src/lib/chat';
 import { announceChatMessage } from '@/src/lib/queue/chat-jobs';
 
 const querySchema = z.object({
@@ -38,20 +36,21 @@ export async function GET(
     if (!query.success) return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
     if (!z.uuid().safeParse(caseId).success) return NextResponse.json({ error: 'Case not found' }, { status: 404 });
 
-    const chat = await openChat(caseId, user.id);
-    if (chat.status === 404) return NextResponse.json({ error: 'Case not found' }, { status: 404 });
-    if (chat.status === 403) {
+    const opened = await openChat(caseId, user.id);
+    if (opened.status === 404) return NextResponse.json({ error: 'Case not found' }, { status: 404 });
+    if (opened.status === 403) {
       return NextResponse.json({ error: 'Forbidden: You do not have access to this case chat' }, { status: 403 });
     }
-    const { viewer, cursor } = chat;
+    // `chat` (open or closed) goes with every answer: a chat closes without any message changing
+    const { viewer, cursor, chat } = opened;
 
     if (query.data.since) {
       const changes = await loadChatChanges(caseId, viewer, query.data.since);
-      if (changes) return NextResponse.json({ data: changes, cursor, changes: true });
+      if (changes) return NextResponse.json({ data: changes, cursor, chat, changes: true });
       // Away for so long that a fresh page is smaller than the changes
     }
     const { messages, hasMore } = await loadChatPage(caseId, viewer, query.data.before);
-    return NextResponse.json({ data: messages, cursor, hasMore });
+    return NextResponse.json({ data: messages, cursor, chat, hasMore });
   } catch (error: unknown) {
     console.error('Fetch chat error:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
@@ -71,25 +70,15 @@ export async function POST(
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const profileResult = await db.select().from(profiles).where(eq(profiles.id, user.id)).limit(1);
-    const profile = profileResult[0];
-
-    if (!profile) {
-      return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
-    }
-
-    // Verify case exists
-    const [caseRecord] = await db.select().from(cases).where(eq(cases.id, caseId)).limit(1);
-    if (!caseRecord) {
-      return NextResponse.json({ error: 'Case not found' }, { status: 404 });
-    }
-
-    if (!canAccessCaseChat(caseRecord, profile)) {
+    if (!z.uuid().safeParse(caseId).success) return NextResponse.json({ error: 'Case not found' }, { status: 404 });
+    const opened = await openChat(caseId, user.id);
+    if (opened.status === 404) return NextResponse.json({ error: 'Case not found' }, { status: 404 });
+    if (opened.status === 403) {
       return NextResponse.json({ error: 'Forbidden: You do not have access to this case chat' }, { status: 403 });
     }
-
-    if (caseRecord.status === 'client_reject') {
-      return NextResponse.json({ error: 'Forbidden: Chat is disabled because this case has been rejected' }, { status: 400 });
+    const { caseRecord, profile, viewer, chat } = opened;
+    if (!chat.canSend) {
+      return NextResponse.json({ error: chatClosedText(chat), code: 'chat_closed' }, { status: 409 });
     }
 
     const body = await req.json();
@@ -132,12 +121,12 @@ export async function POST(
       })
       .returning();
 
-    // Everyone on the case: open chats and the bell now; email once the message can no longer be edited or deleted.
+    // Everyone on the case: open chats and the bell now; email a little later, with any quick correction.
     await announceChatMessage(caseRecord, newMessage, profile.fullName);
     // After it, so that the sender's own lists end up without a badge
     await markCaseChatRead(caseId, profile.id, newMessage.id);
 
-    return NextResponse.json({ data: toChatPayload(newMessage, profile.fullName, { id: profile.id, chatLocked: false }, 0) });
+    return NextResponse.json({ data: toChatPayload(newMessage, profile.fullName, viewer, 0) });
   } catch (error: unknown) {
     console.error('Post chat message error:', error);
     return NextResponse.json({ error: error instanceof Error ? error.message : 'Internal Server Error' }, { status: 500 });

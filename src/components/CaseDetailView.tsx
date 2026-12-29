@@ -1956,7 +1956,6 @@ export function CaseDetailView({
 										clientId={caseRecord.clientId}
 										className="border-none rounded-none"
 										heightClass="h-[360px]"
-										disabled={caseRecord.status === "client_reject"}
 									/>
 								</CardContent>
 							</Card>
