@@ -33,7 +33,7 @@ describe.runIf(enabled)('case chat edit / delete (database)', async () => {
   const { db } = await import('@/src/db')
   const { and, eq, inArray, sql } = await import('drizzle-orm')
   const { users, profiles } = await import('@/src/db/schema/profile')
-  const { cases } = await import('@/src/db/schema/case')
+  const { cases, caseStatusEnum } = await import('@/src/db/schema/case')
   const { chatMessages } = await import('@/src/db/schema/chat')
   const { files } = await import('@/src/db/schema/files')
   const { notifications } = await import('@/src/db/schema/notification')
@@ -241,17 +241,11 @@ describe.runIf(enabled)('case chat edit / delete (database)', async () => {
     expect(await remove('lab', action)).toMatchObject({ status: 409, body: { code: 'case_action' } })
   })
 
-  describe('closing', () => {
+  describe('whatever the status of the case', () => {
     const trySend = async (key: string) => {
       as(key)
       const res = await thread.POST(json('POST', { messageText: `try ${key}` }), { params: Promise.resolve({ id: caseId }) })
       return { status: res.status, body: await res.json() }
-    }
-    /** The case as if it got this status `minutes` ago (null: date unknown). */
-    const finish = (status: string, minutes: number | null) => {
-      const at = minutes === null ? null : sql`clock_timestamp() - make_interval(mins => ${minutes}::int)`
-      const rejected = status === 'client_reject'
-      return db.update(cases).set({ status, deliveredTime: rejected ? null : at, rejectedAt: rejected ? at : null } as never).where(eq(cases.id, caseId))
     }
     const put = async (key: string, body: unknown) => {
       as(key)
@@ -259,62 +253,36 @@ describe.runIf(enabled)('case chat edit / delete (database)', async () => {
       expect(res.status).toBe(200)
       return (await db.select().from(cases).where(eq(cases.id, caseId)))[0]
     }
-    const state = async (key: string, params = '') => ((await load(key, params)).body as unknown as { chat: Record<string, unknown> }).chat
 
-    beforeAll(() => makeUser('admin', 'admin', 'admin_portal'))
+    beforeAll(async () => {
+      await makeUser('admin', 'admin', 'admin_portal')
+      await makeUser('qc', 'qc', 'admin_portal')
+      await makeUser('manager', 'account_manager', 'admin_portal')
+      await db.update(cases).set({ qcId: u.qc, accountManagerId: u.manager }).where(eq(cases.id, caseId))
+    })
     afterEach(() => db.update(cases).set({ status: 'in_progress', deliveredTime: null, rejectedAt: null } as never).where(eq(cases.id, caseId)))
 
-    for (const [status, hours] of [['approved', 24], ['delivered', 24]] as const) {
-      it(`${status}: open for ${hours} hours, then read-only for everyone but admins`, async () => {
-        const mine = { lab: await send('lab', 'a'), designer: await send('designer', 'b'), admin: await send('admin', 'c') }
-        await finish(status, hours * 60 - 5)
-        for (const key of ['lab', 'member', 'designer', 'admin']) {
-          expect((await trySend(key)).status, key).toBe(200)
-          expect(await state(key)).toMatchObject({ closed: false, canSend: true })
+    it('everyone on the case can always write, and nobody else', async () => {
+      const old = new Date(Date.now() - 90 * 24 * 3_600_000)
+      for (const status of caseStatusEnum.enumValues) {
+        await db.update(cases).set({ status, deliveredTime: ['approved', 'delivered'].includes(status) ? old : null, rejectedAt: old } as never).where(eq(cases.id, caseId))
+        for (const key of ['lab', 'member', 'designer', 'qc', 'manager', 'admin']) {
+          const sent = await trySend(key)
+          expect(sent, `${status} ${key}`).toMatchObject({ status: 200, body: { data: { canEdit: true, canDelete: true } } })
+          expect((await edit(key, sent.body.data.id, 'corrected')).status, `${status} ${key}`).toBe(200)
+          expect((await remove(key, sent.body.data.id)).status, `${status} ${key}`).toBe(204)
         }
-        // Five minutes before closing, a message can be changed for five minutes, not an hour (admins: an hour)
-        expect((await view('lab', mine.lab)).msLeft).toBeLessThanOrEqual(5 * 60_000)
-        expect((await view('admin', mine.admin)).msLeft).toBeGreaterThan(50 * 60_000)
-        expect((await edit('lab', mine.lab, 'a2')).status).toBe(200)
-
-        const { cursor } = (await load('lab')).body
-        for (const minutes of [hours * 60 + 1, null]) {
-          await finish(status, minutes)
-          for (const key of ['lab', 'member', 'designer']) {
-            expect(await trySend(key), key).toMatchObject({ status: 409, body: { code: 'chat_closed' } })
-            expect(await state(key)).toMatchObject({ closed: true, canSend: false, dated: minutes !== null })
-          }
-          for (const key of ['lab', 'designer'] as const) {
-            expect(await view(key, mine[key])).toMatchObject({ canEdit: false, canDelete: false })
-            expect(await edit(key, mine[key], 'x')).toMatchObject({ status: 409, body: { code: 'chat_closed' } })
-            expect(await remove(key, mine[key])).toMatchObject({ status: 409, body: { code: 'chat_closed' } })
-          }
-          expect(await state('admin')).toMatchObject({ closed: true, canSend: true })
-          expect((await trySend('admin')).status).toBe(200)
-          expect((await edit('admin', mine.admin, 'c2')).status).toBe(200)
-          expect(await edit('admin', mine.lab, 'x')).toMatchObject({ status: 403, body: { code: 'not_sender' } })
-        }
-        // An open page asks only for changes: that answer says it too
-        expect(await state('lab', `?since=${cursor}`)).toMatchObject({ closed: true, canSend: false })
-        expect((await trySend('otherLab')).status).toBe(403)
-      })
-    }
-
-    it('stays open on hold, after cancelling and long after a rejection', async () => {
-      for (const status of ['on_hold', 'cancelled', 'client_reject']) {
-        await finish(status, status === 'client_reject' ? 90 * 24 * 60 : null)
-        expect(await state('lab'), status).toMatchObject({ closed: false, canSend: true, reason: null })
-        for (const key of ['lab', 'designer', 'admin']) expect((await trySend(key)).status, `${status} ${key}`).toBe(200)
+        for (const key of ['otherLab', 'stranger']) expect((await trySend(key)).status, `${status} ${key}`).toBe(403)
       }
-    })
+    }, 60_000)
 
     it('records when a case is rejected: once, cleared when it goes back to design, new the next time', async () => {
-      await finish('submitted_to_client', null)
+      await db.update(cases).set({ status: 'submitted_to_client' as never }).where(eq(cases.id, caseId))
       const first = await put('lab', { status: 'client_reject', clientMassage: 'wrong tooth' })
       expect(first.rejectedAt!.getTime()).toBeGreaterThan(Date.now() - 60_000)
       expect((await trySend('lab')).status).toBe(200)
 
-      await finish('client_reject', 60 * 60)
+      await db.update(cases).set({ rejectedAt: new Date(Date.now() - 60 * 3_600_000) }).where(eq(cases.id, caseId))
       const old = await put('admin', { status: 'client_reject', rejectReason: 'again' })
       expect(old.rejectedAt!.getTime()).toBeLessThan(Date.now() - 59 * 3_600_000)
       expect((await trySend('lab')).status).toBe(200)

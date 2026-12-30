@@ -7,7 +7,6 @@ import { isLabRole } from '@/src/lib/case-access';
 import { isSafeStoredFileUrl } from '@/src/lib/security/safe-url';
 import { labCanUseFileUrl, labOf } from '@/src/lib/storage-access';
 import { loadChatChanges, loadChatPage, openChat, toChatPayload } from '@/src/lib/chat-messages';
-import { chatClosedText } from '@/src/lib/chat-rules';
 import { createClient } from '@/src/lib/auth/server';
 import { markCaseChatRead } from '@/src/lib/chat';
 import { announceChatMessage } from '@/src/lib/queue/chat-jobs';
@@ -42,16 +41,15 @@ export async function GET(
     if (opened.status === 403) {
       return NextResponse.json({ error: 'Forbidden: You do not have access to this case chat' }, { status: 403 });
     }
-    // `chat` (open or closed) goes with every answer: a chat closes without any message changing
-    const { viewer, cursor, chat } = opened;
+    const { viewer, cursor } = opened;
 
     if (query.data.since) {
       const changes = await loadChatChanges(caseId, viewer, query.data.since);
-      if (changes) return NextResponse.json({ data: changes, cursor, chat, changes: true });
+      if (changes) return NextResponse.json({ data: changes, cursor, changes: true });
       // Away for so long that a fresh page is smaller than the changes
     }
     const { messages, hasMore } = await loadChatPage(caseId, viewer, query.data.before);
-    return NextResponse.json({ data: messages, cursor, chat, hasMore });
+    return NextResponse.json({ data: messages, cursor, hasMore });
   } catch (error: unknown) {
     console.error('Fetch chat error:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
@@ -77,10 +75,8 @@ export async function POST(
     if (opened.status === 403) {
       return NextResponse.json({ error: 'Forbidden: You do not have access to this case chat' }, { status: 403 });
     }
-    const { caseRecord, profile, viewer, chat } = opened;
-    if (!chat.canSend) {
-      return NextResponse.json({ error: chatClosedText(chat), code: 'chat_closed' }, { status: 409 });
-    }
+    // Everyone on the case can write, whatever its status
+    const { caseRecord, profile, viewer } = opened;
 
     const body = await req.json();
     const { messageText, fileUrl, fileName, fileType, fileSize } = body;

@@ -5,15 +5,13 @@ import { chatMessages } from '@/src/db/schema/chat'
 import { files } from '@/src/db/schema/files'
 import { profiles } from '@/src/db/schema/profile'
 import { canAccessCaseChat } from '@/src/lib/chat'
-import { chatModifyState, chatState, chatWriteLeftMs } from '@/src/lib/chat-rules'
+import { chatModifyState } from '@/src/lib/chat-rules'
 import { toLegacy, type LegacyFile } from '@/src/lib/files-repo'
 
 type Msg = typeof chatMessages.$inferSelect
 
 export interface ChatViewer {
   id: string
-  /** How much longer they can write in this chat (chat-rules.ts). */
-  writeLeftMs: number
 }
 
 /** Message in the shape the chat UI consumes (name + attachment fields flattened in). */
@@ -41,7 +39,6 @@ export function toChatPayload(m: Msg, senderName: string, f: LegacyFile | null, 
       deleted,
       text: m.messageText,
       hasAttachment: f !== null,
-      writeLeftMs: viewer.writeLeftMs,
       ageMs,
     }),
   }
@@ -63,8 +60,6 @@ export async function openChat(caseId: string, userId: string) {
     .select({
       caseRecord: cases,
       profile: profiles,
-      // By the database clock, like the edit window. Null when the date isn't known
-      closingSinceMs: sql<number | null>`extract(epoch from clock_timestamp() - ${cases.deliveredTime}) * 1000`.mapWith(Number),
       // Taken before the messages are read, so nothing committed meanwhile is skipped
       cursor: sql<string>`(extract(epoch from clock_timestamp() - make_interval(secs => ${CURSOR_OVERLAP_SECONDS}::int)) * 1000)::bigint::text`,
     })
@@ -74,15 +69,12 @@ export async function openChat(caseId: string, userId: string) {
     .limit(1)
   if (!row) return { status: 404 as const }
   if (!canAccessCaseChat(row.caseRecord, row.profile)) return { status: 403 as const }
-  const { caseRecord, profile } = row
-  const chat = chatState(caseRecord.status, row.closingSinceMs, profile.role)
   return {
     status: 200 as const,
     cursor: row.cursor,
-    caseRecord,
-    profile,
-    chat,
-    viewer: { id: userId, writeLeftMs: chatWriteLeftMs(chat, profile.role) } satisfies ChatViewer,
+    caseRecord: row.caseRecord,
+    profile: row.profile,
+    viewer: { id: userId } satisfies ChatViewer,
   }
 }
 

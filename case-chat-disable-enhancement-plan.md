@@ -2,7 +2,7 @@
 
 **Status:** built, tested and pushed on `no-supabase-rewrite` (`20beb24`, `0246601`), and on `phase2-integration` with a different rule for milled cases (`6e878bc`, `fdef592`). Not deployed. The production queries in section 9 have not been run.
 **Date:** 2026-12-29
-**Changed on 2026-12-30:** the client wants the chat of a rejected case to **never close**. This replaces every 48-hour rule below. `cases.rejected_at` stays, only as a record of when a case was rejected.
+**Replaced on 2026-12-30:** the client wants **no limit based on the case's status**. Everyone on the case (its lab, and its assigned designer, QC and account manager) and admins can write at any time. Every closing rule below, for approved, delivered and rejected cases, no longer applies. The 1-hour edit window stays. `cases.rejected_at` (and `delivered_at` on `phase2-integration`) stay only as records.
 **Base branch:** `no-supabase-rewrite` (commit `a167b8a`). Every file and line number below refers to that branch, not to `phase2`.
 **How this was checked:** the plan came from reading the code. The result was then checked with unit tests, database tests, a seeded migration test, a production build and a real browser, all on throwaway local databases.
 
@@ -399,3 +399,4 @@ The last result shows whether 24 hours is long enough. If many labs write later 
 | 2026-12-29 | Q1 to Q5 decided as recommended. Rejected cases now close after 48 hours (before: never), which adds the `rejected_at` column. Confirmed that no background job is used |
 | 2026-12-29 | Built and tested locally |
 | 2026-12-30 | Client decision: the chat of a rejected case never closes |
+| 2026-12-30 | Client decision: the case's status never closes a chat. All closing rules removed |

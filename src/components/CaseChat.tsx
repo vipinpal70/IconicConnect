@@ -8,7 +8,7 @@ import { Button } from "@/src/components/ui/button"
 import { Input } from "@/src/components/ui/input"
 import { uploadFileInChunks } from "@/src/lib/upload-utils"
 import { CaseChatEditor, CaseChatMessageActions } from "@/src/components/CaseChatMessageActions"
-import { chatClosedText, COUNTDOWN_MS, type ChatState } from "@/src/lib/chat-rules"
+import { COUNTDOWN_MS } from "@/src/lib/chat-rules"
 import { Send, Paperclip, FileText, Loader2, Download, Ban } from "lucide-react"
 import { cn } from "@/src/lib/utils"
 import { toast } from "sonner"
@@ -36,31 +36,12 @@ interface ChatMessage {
   deadline?: number
 }
 
-/** Open or closed, as the server last said. `closesAt` is on this computer's clock. */
-type ChatStatus = Omit<ChatState, "closesInMs"> & { closesAt: number | null }
-
-/** Keeps the previous object when nothing really changed, so that a refresh doesn't redraw the chat. */
-function nextStatus(current: ChatStatus | null, chat: ChatState | undefined, receivedAt: number): ChatStatus | null {
-  if (!chat) return current
-  const { closesInMs, ...rest } = chat
-  const next = { ...rest, closesAt: closesInMs === null ? null : receivedAt + closesInMs }
-  const same = current !== null
-    && current.closed === next.closed && current.reason === next.reason && current.dated === next.dated
-    && current.canSend === next.canSend && current.forLab === next.forLab
-    && (current.closesAt === next.closesAt
-      || (current.closesAt !== null && next.closesAt !== null && Math.abs(current.closesAt - next.closesAt) < 5_000))
-  return same ? current : next
-}
-
 const withDeadline = (messages: ChatMessage[], receivedAt: number) =>
   messages.map((m) => ({ ...m, deadline: receivedAt + (m.msLeft ?? 0) }))
 
 /** Without the live connection. */
 const POLL_MS = 15_000
 /** With it: a safety net only. */
-
-const formatClosing = (at: number) =>
-  new Date(at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
 
 /** Newest first; a changed message replaces the copy already shown. */
 function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
@@ -82,7 +63,6 @@ interface Props {
 export function CaseChat({ caseId, clientId, className, heightClass = "h-[500px]" }: Props) {
   const [messages, setMessages] = useState<ChatMessage[] | null>(null)
   const [forbidden, setForbidden] = useState(false)
-  const [chat, setChat] = useState<ChatStatus | null>(null)
   const [text, setText] = useState("")
   const [uploading, setUploading] = useState(false)
   const [sending, setSending] = useState(false)
@@ -111,7 +91,6 @@ export function CaseChat({ caseId, clientId, className, heightClass = "h-[500px]
     cursorRef.current = null
     markedRef.current = null
     setMessages(null)
-    setChat(null)
     setHasOlder(false)
     setForbidden(false)
     setEditingId(null)
@@ -133,7 +112,6 @@ export function CaseChat({ caseId, clientId, className, heightClass = "h-[500px]
       if (version !== versionRef.current) return
       const receivedAt = Date.now()
       const incoming = withDeadline((json.data || []) as ChatMessage[], receivedAt)
-      setChat((current) => nextStatus(current, json.chat, receivedAt)) // a chat can close with no new message
       cursorRef.current = json.cursor ?? null
       if (json.changes) {
         if (incoming.length === 0) return // nothing new: no re-render
@@ -197,8 +175,6 @@ export function CaseChat({ caseId, clientId, className, heightClass = "h-[500px]
     const offs = [
       onLiveEvent((type, data) => {
         if (type === "chat" && data.caseId === caseId) changed()
-        // Approving the case decides when its chat closes
-        if (type === "case" && (!Array.isArray(data.ids) || data.ids.includes(caseId))) changed()
       }),
       // Events may have been missed while the connection was down
       onLiveResync("lab", changed),
@@ -298,13 +274,6 @@ export function CaseChat({ caseId, clientId, className, heightClass = "h-[500px]
     return () => clearTimeout(t)
   }, [nextDeadline, now])
 
-  // The chat closes by itself: ask the server again at that moment
-  const closesAt = chat?.closesAt ?? null
-  useEffect(() => {
-    if (closesAt === null) return
-    const t = setTimeout(() => void refresh(), Math.max(0, closesAt - Date.now()) + 500)
-    return () => clearTimeout(t)
-  }, [closesAt, refresh])
 
   /** Edit or delete one of the viewer's messages. Resolves true when the server accepted it. */
   const changeMessage = async (messageId: string, init: RequestInit): Promise<boolean> => {
@@ -370,7 +339,6 @@ export function CaseChat({ caseId, clientId, className, heightClass = "h-[500px]
       })
       if (!res.ok) {
         const err = await res.json()
-        if (err.code === "chat_closed") void refresh()
         throw new Error(err.error || "Failed to send message")
       }
       setText("")
@@ -436,7 +404,6 @@ export function CaseChat({ caseId, clientId, className, heightClass = "h-[500px]
             await refresh()
           } else {
             const err = await linkRes.json()
-            if (err.code === "chat_closed") void refresh()
             toast.error(err.error || "Failed to attach file to message")
           }
           setUploading(false)
@@ -522,7 +489,7 @@ export function CaseChat({ caseId, clientId, className, heightClass = "h-[500px]
           </div>
         ) : sortedMessages.length === 0 ? (
           <p className="text-center text-xs text-muted-foreground py-16 my-auto">
-            {chat && !chat.canSend ? "No messages recorded." : "No messages recorded. Start the conversation for this case below."}
+            No messages recorded. Start the conversation for this case below.
           </p>
         ) : (
           <div className="space-y-2">
@@ -616,25 +583,7 @@ export function CaseChat({ caseId, clientId, className, heightClass = "h-[500px]
         </div>
       )}
 
-      {!forbidden && chat?.reason && (
-        <p role="status" className="px-3 py-2 text-center text-xs text-muted-foreground bg-muted/40 border-t border-border">
-          {!chat.canSend
-            ? chatClosedText(chat)
-            : chat.closed
-              ? "Chat is closed for the lab and staff. They will see your message but can't reply here."
-              : chat.closesAt !== null && `This case is approved. Chat closes on ${formatClosing(chat.closesAt)}.`}
-        </p>
-      )}
-
-      {forbidden ? null : chat && !chat.canSend ? (
-        // What was being typed when the chat closed stays, to copy
-        text.trim() && (
-          <div className="p-2 border-t border-border bg-card">
-            <label htmlFor="chat-unsent" className="block mb-1 text-[11px] text-muted-foreground">Your message was not sent:</label>
-            <Input id="chat-unsent" readOnly value={text} onFocus={(e) => e.target.select()} className="bg-muted/10 h-8 text-xs" />
-          </div>
-        )
-      ) : (
+      {forbidden ? null : (
         <div className="flex gap-1.5 p-2 border-t border-border bg-card items-center">
           <input
             type="file"
