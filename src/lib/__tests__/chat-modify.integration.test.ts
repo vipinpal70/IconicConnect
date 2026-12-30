@@ -264,7 +264,7 @@ describe.runIf(enabled)('case chat edit / delete (database)', async () => {
     beforeAll(() => makeUser('admin', 'admin', 'admin_portal'))
     afterEach(() => db.update(cases).set({ status: 'in_progress', deliveredTime: null, rejectedAt: null } as never).where(eq(cases.id, caseId)))
 
-    for (const [status, hours] of [['approved', 24], ['delivered', 24], ['client_reject', 48]] as const) {
+    for (const [status, hours] of [['approved', 24], ['delivered', 24]] as const) {
       it(`${status}: open for ${hours} hours, then read-only for everyone but admins`, async () => {
         const mine = { lab: await send('lab', 'a'), designer: await send('designer', 'b'), admin: await send('admin', 'c') }
         await finish(status, hours * 60 - 5)
@@ -300,9 +300,10 @@ describe.runIf(enabled)('case chat edit / delete (database)', async () => {
       })
     }
 
-    it('stays open on hold and after cancelling', async () => {
-      for (const status of ['on_hold', 'cancelled']) {
-        await finish(status, null)
+    it('stays open on hold, after cancelling and long after a rejection', async () => {
+      for (const status of ['on_hold', 'cancelled', 'client_reject']) {
+        await finish(status, status === 'client_reject' ? 90 * 24 * 60 : null)
+        expect(await state('lab'), status).toMatchObject({ closed: false, canSend: true, reason: null })
         for (const key of ['lab', 'designer', 'admin']) expect((await trySend(key)).status, `${status} ${key}`).toBe(200)
       }
     })
@@ -316,7 +317,7 @@ describe.runIf(enabled)('case chat edit / delete (database)', async () => {
       await finish('client_reject', 60 * 60)
       const old = await put('admin', { status: 'client_reject', rejectReason: 'again' })
       expect(old.rejectedAt!.getTime()).toBeLessThan(Date.now() - 59 * 3_600_000)
-      expect((await trySend('lab')).status).toBe(409)
+      expect((await trySend('lab')).status).toBe(200)
 
       expect((await put('admin', { status: 'allocated_to_designer' })).rejectedAt).toBeNull()
       expect((await trySend('lab')).status).toBe(200)

@@ -8,7 +8,7 @@ import type { Profile } from '@/src/db/schema/profile'
 import { logActivity } from '@/src/lib/activity-log'
 import { canAccessCaseChat, chatNotificationText, resolveCaseChatParticipantIds } from '@/src/lib/chat'
 import {
-  CASE_ACTION_PREFIXES, CHAT_CLOSE_AFTER_APPROVAL_MS, CHAT_CLOSE_AFTER_REJECTION_MS, CHAT_MODIFY_GRACE_MS,
+  CASE_ACTION_PREFIXES, CHAT_CLOSE_AFTER_APPROVAL_MS, CHAT_MODIFY_GRACE_MS,
   CHAT_MODIFY_WINDOW_MS, isCaseActionLine,
 } from '@/src/lib/chat-rules'
 import { NotificationType } from '@/src/lib/notifications/notification-events'
@@ -36,14 +36,10 @@ const ALLOWED_AGE_SECONDS = (CHAT_MODIFY_WINDOW_MS + CHAT_MODIFY_GRACE_MS) / 100
 const withinWindow = sql<boolean>`${chatMessages.createdAt} > clock_timestamp() - make_interval(secs => ${ALLOWED_AGE_SECONDS}::int)`
 const hasAttachment = sql<boolean>`exists (select 1 from files f where f.message_id = chat_messages.id)`
 // chatState() in SQL: no date counts as closed, and admins can always write
-const recent = (column: 'completed_at' | 'rejected_at', ms: number) =>
-  sql`coalesce(c.${sql.raw(column)} > clock_timestamp() - make_interval(secs => ${ms / 1000}::int), false)`
 const chatOpen = (profile: Pick<Profile, 'role'>) => profile.role === 'admin'
   ? sql<boolean>`true`
-  : sql<boolean>`exists (select 1 from cases c where c.id = chat_messages.case_id and case
-      when c.status in ('approved', 'delivered') then ${recent('completed_at', CHAT_CLOSE_AFTER_APPROVAL_MS)}
-      when c.status = 'client_reject' then ${recent('rejected_at', CHAT_CLOSE_AFTER_REJECTION_MS)}
-      else true end)`
+  : sql<boolean>`exists (select 1 from cases c where c.id = chat_messages.case_id and (c.status not in ('approved', 'delivered')
+      or coalesce(c.completed_at > clock_timestamp() - make_interval(secs => ${CHAT_CLOSE_AFTER_APPROVAL_MS / 1000}::int), false)))`
 
 function modifiable(caseId: string, messageId: string, sender: Pick<Profile, 'id' | 'role'>): SQL {
   return and(

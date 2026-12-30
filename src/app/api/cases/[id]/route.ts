@@ -484,8 +484,8 @@ export async function PUT(
     if (updateData.status === 'internal_qc' && caseRecord.status === 'submitted_to_client') {
       updateData.submittedToClientAt = null
     }
-    // Rejection time: starts the 48 hours after which the case chat closes. Only on a real change of
-    // status, so that saving a rejected case again doesn't start them over
+    // Rejection time: a record only, the chat of a rejected case never closes. Only on a real change of
+    // status, so that saving a rejected case again doesn't move it
     if (updateData.status && updateData.status !== caseRecord.status) {
       if (updateData.status === 'client_reject') updateData.rejectedAt = new Date()
       else if (caseRecord.status === 'client_reject') updateData.rejectedAt = null

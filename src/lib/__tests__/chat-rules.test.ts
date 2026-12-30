@@ -52,8 +52,8 @@ const LAB = ['client', 'subuser']
 const STAFF = ['designer', 'qc', 'account_manager']
 
 describe('case chat: when it closes', () => {
-  it('never, while the case is neither approved nor rejected', () => {
-    for (const status of ['scan_received', 'scan_not_verified', 'scan_verified', 'allocated_to_designer', 'in_progress', 'internal_qc', 'submitted_to_client', 'on_hold', 'client_feedback', 'change_requested', 'cancelled']) {
+  it('never, while the case is not approved', () => {
+    for (const status of ['scan_received', 'scan_not_verified', 'scan_verified', 'allocated_to_designer', 'in_progress', 'internal_qc', 'submitted_to_client', 'on_hold', 'client_feedback', 'change_requested', 'cancelled', 'client_reject']) {
       for (const role of [...LAB, ...STAFF, 'admin']) {
         // Even with an old date lying around
         expect(chatState(status, 999 * H, role), `${status} ${role}`).toMatchObject({ closed: false, canSend: true, reason: null, closesInMs: null })
@@ -61,8 +61,8 @@ describe('case chat: when it closes', () => {
     }
   })
 
-  it('24 hours after approval, 48 after rejection; admins can still write', () => {
-    for (const [status, hours, reason] of [['approved', 24, 'approved'], ['delivered', 24, 'approved'], ['client_reject', 48, 'rejected']] as const) {
+  it('24 hours after approval; admins can still write', () => {
+    for (const [status, hours, reason] of [['approved', 24, 'approved'], ['delivered', 24, 'approved']] as const) {
       for (const role of [...LAB, ...STAFF, 'admin']) {
         const admin = role === 'admin'
         expect(chatState(status, 0, role)).toMatchObject({ closed: false, reason, closesInMs: hours * H, canSend: true })
@@ -77,7 +77,7 @@ describe('case chat: when it closes', () => {
 
   it('says why, and sends labs to Support', () => {
     expect(chatClosedText(chatState('approved', 30 * H, 'designer'))).toBe('Chat is closed because this case was approved more than 24 hours ago.')
-    expect(chatClosedText(chatState('client_reject', 50 * H, 'subuser'))).toBe('Chat is closed because this case was rejected more than 48 hours ago. For help with this case, please contact Support.')
-    expect(chatClosedText(chatState('client_reject', null, 'qc'))).toBe('Chat is closed because this case was rejected.')
+    expect(chatClosedText(chatState('approved', 50 * H, 'subuser'))).toBe('Chat is closed because this case was approved more than 24 hours ago. For help with this case, please contact Support.')
+    expect(chatClosedText(chatState('approved', null, 'qc'))).toBe('Chat is closed because this case was approved.')
   })
 })

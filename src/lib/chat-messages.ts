@@ -64,7 +64,7 @@ export async function openChat(caseId: string, userId: string) {
       caseRecord: cases,
       profile: profiles,
       // By the database clock, like the edit window. Null when the date isn't known
-      closingSinceMs: sql<number | null>`extract(epoch from clock_timestamp() - case when ${cases.status} = 'client_reject' then ${cases.rejectedAt} else ${cases.deliveredTime} end) * 1000`.mapWith(Number),
+      closingSinceMs: sql<number | null>`extract(epoch from clock_timestamp() - ${cases.deliveredTime}) * 1000`.mapWith(Number),
       // Taken before the messages are read, so nothing committed meanwhile is skipped
       cursor: sql<string>`(extract(epoch from clock_timestamp() - make_interval(secs => ${CURSOR_OVERLAP_SECONDS}::int)) * 1000)::bigint::text`,
     })
