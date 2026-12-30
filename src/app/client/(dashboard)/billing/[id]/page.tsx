@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/src/components/ui/ca
 import { Button } from "@/src/components/ui/button"
 import { ArrowLeft, BadgeCheck, CircleCheck, CircleX, Printer } from "lucide-react"
 import { toast } from "sonner"
+import { useDocumentTitle } from "@/src/hooks/useDocumentTitle"
 import type { InvoiceWithClient } from "@/src/lib/invoice"
 
 export default function ClientInvoiceDetailPage() {
@@ -25,6 +26,8 @@ export default function ClientInvoiceDetailPage() {
       return res.json()
     },
   })
+
+  useDocumentTitle(inv?.invoiceNumber)
 
   const markPaidMutation = useMutation({
     mutationFn: async () => {
@@ -181,7 +184,7 @@ export default function ClientInvoiceDetailPage() {
             <div className="grid grid-cols-2 gap-0 border-b border-border">
               <div className="px-4 py-3 space-y-0.5 border-r border-border">
                 <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider mb-1">Shipped By</p>
-                <p className="text-xs font-semibold text-foreground">Iconic Dental Pvt. Ltd.</p>
+                <p className="text-xs font-semibold text-foreground">Invertics Dental Pvt. Ltd.</p>
                 <p className="text-[11px] text-muted-foreground">4th Floor 637 Block B1 Janak Puri ND-58</p>
                 <p className="text-[11px] text-muted-foreground">1-647-802-8420</p>
                 <p className="text-[11px] text-muted-foreground">Info@theiconicdental.com</p>
@@ -233,18 +236,15 @@ export default function ClientInvoiceDetailPage() {
 
             {/* Totals footer */}
             <div className="border-t border-border">
-              {inv.remarks && (
-                <div className="flex justify-between px-4 py-2 bg-[#EEF4F3] border-b border-border text-xs">
-                  <span className="text-muted-foreground font-medium">Remarks</span>
-                  <span className="text-foreground">{inv.remarks}</span>
-                </div>
-              )}
               {inv.termsOfPayment && (
                 <div className="flex justify-between px-4 py-2 bg-[#EEF4F3] border-b border-border text-xs">
                   <span className="text-muted-foreground font-medium">Terms of Payment</span>
                   <span className="text-foreground">{inv.termsOfPayment}</span>
                 </div>
               )}
+              <div className="px-4 py-2 border-b border-border text-xs font-semibold text-foreground">
+                Digital software dental design services
+              </div>
               <div className="flex justify-between px-4 py-2 border-b border-border text-xs">
                 <span className="text-muted-foreground">Subtotal</span>
                 <span className="font-medium text-foreground">${inv.subtotal.toFixed(2)}</span>
@@ -277,9 +277,28 @@ export default function ClientInvoiceDetailPage() {
                 <span className="text-foreground">Total</span>
                 <span className="text-foreground">${inv.total.toFixed(2)}</span>
               </div>
+              {inv.remarks && (
+                <div className="flex justify-between gap-4 px-4 py-2 border-t border-border text-xs">
+                  <span className="text-muted-foreground font-medium">Remarks</span>
+                  <span className="text-foreground">{inv.remarks}</span>
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>
+
+        {/* Print only the invoice: hide everything that is not the invoice or one of its ancestors, and let it
+            flow normally so long invoices continue on further pages. */}
+        <style>{`
+          @media print {
+            body *:not(#invoice-print, #invoice-print *, :has(#invoice-print)) { display: none !important; }
+            body *:has(#invoice-print) {
+              display: block !important; overflow: visible !important; min-height: 0 !important;
+              max-width: none !important; margin: 0 !important; padding: 0 !important;
+            }
+            #invoice-print { margin: 0 !important; box-shadow: none; }
+          }
+        `}</style>
       </div>
     
   )

@@ -11,13 +11,14 @@ import {
   CircleCheck, CircleX, BadgeCheck, Banknote, CalendarDays, Trash2, AlertTriangle,
 } from "lucide-react"
 import { toast } from "sonner"
+import { useDocumentTitle } from "@/src/hooks/useDocumentTitle"
 import type { InvoiceWithClient } from "@/src/lib/invoice"
 import type { AdjustmentType } from "@/src/db/schema/invoice"
 
 // ── Sender details ──────────────────────────────────────────────────────────
 
 const SENDER = {
-  company: "Iconic Dental Pvt. Ltd.",
+  company: "Invertics Dental Pvt. Ltd.",
   address: "4th Floor, 637, Block B1, Janak Puri, ND-58",
   phone: "1-647-802-8420",
   email: "Info@theiconicdental.com",
@@ -130,6 +131,7 @@ export default function InvoiceDetailPage() {
   }, [invoiceId])
 
   useEffect(() => { load() }, [load])
+  useDocumentTitle(invoice?.invoiceNumber)
 
   // ── PATCH helper ────────────────────────────────────────────────────────
 
@@ -535,18 +537,12 @@ export default function InvoiceDetailPage() {
               </tbody>
 
               <tfoot>
-                {/* Remarks + Subtotal */}
+                {/* Service description + Subtotal */}
                 <tr className="bg-[#EEF4F3] border-t-2 border-[#8FA8A5]">
-                  <td colSpan={2} className="px-4 py-3 text-sm font-bold text-gray-800">Remarks</td>
+                  <td colSpan={2} className="px-4 py-3 text-sm font-bold text-gray-800">Digital software dental design services</td>
                   <td colSpan={2} className="px-4 py-3 text-right text-sm text-gray-600">Subtotal</td>
                   <td className="px-4 py-3 text-right text-sm text-gray-800 font-medium">{fmt(invoice.subtotal)}</td>
                 </tr>
-                {invoice.remarks && (
-                  <tr className="bg-white">
-                    <td colSpan={2} className="px-4 py-2 text-xs text-gray-600 italic">{invoice.remarks}</td>
-                    <td colSpan={3} />
-                  </tr>
-                )}
 
                 {/* Tax */}
                 <tr className="bg-white border-t border-gray-200">
@@ -588,6 +584,13 @@ export default function InvoiceDetailPage() {
                   <td className="px-4 py-3 text-right text-sm font-bold text-[#1A3333]">{fmt(invoice.total)}</td>
                 </tr>
 
+                {/* Remarks */}
+                <tr className="bg-white border-t border-gray-200">
+                  <td colSpan={5} className="px-4 py-3 text-sm text-gray-600">
+                    <span className="font-bold text-gray-800">Remarks:</span> {invoice.remarks || "-"}
+                  </td>
+                </tr>
+
                 {/* Payment status row (print only) */}
                 <tr className="bg-white border-t border-gray-200">
                   <td colSpan={5} className="px-4 py-3 text-xs text-gray-500">
@@ -608,7 +611,7 @@ export default function InvoiceDetailPage() {
           <div className="px-10 py-8 bg-white">
             <p className="text-sm text-gray-700 mb-6">I declare all the information in this invoice to be true and correct.</p>
             <p className="text-sm font-semibold text-gray-900 mb-1">Sagar Suri</p>
-            <p className="text-sm text-gray-600">Director, Invertics Dental Pvt. Ltd a.k.a Iconic Dental</p>
+            <p className="text-sm text-gray-600">Director, Invertics Dental Pvt. Ltd.</p>
             <div className="mt-6 border-b border-gray-400 w-48" />
           </div>
         </div>
