@@ -22,7 +22,8 @@ export function useDocumentTitle(title: string | undefined) {
     observer.observe(document.head, { childList: true, subtree: true, characterData: true })
     return () => {
       observer.disconnect()
-      document.title = previous
+      // Skip if Next.js already swapped its title: assigning then could leave a second <title> behind.
+      if (document.title === title) document.title = previous
     }
   }, [title])
 }
