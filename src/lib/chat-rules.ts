@@ -28,10 +28,8 @@ const HOUR_MS = 60 * 60_000
  * production and shipping come after its design is done, and there is still a lot to talk about.
  */
 export const CHAT_CLOSE_AFTER_COMPLETION_MS = 24 * HOUR_MS
-/** The chat of a rejected case closes this long after the rejection. */
-export const CHAT_CLOSE_AFTER_REJECTION_MS = 48 * HOUR_MS
 
-export type ChatCloseReason = 'approved' | 'delivered' | 'rejected'
+export type ChatCloseReason = 'approved' | 'delivered'
 
 /** Is this chat open, and until when. No job closes it: this is worked out each time the chat is used. */
 export interface ChatState {
@@ -40,7 +38,7 @@ export interface ChatState {
   reason: ChatCloseReason | null
   /** Time left until it closes. Null when closed, or when it isn't going to close. */
   closesInMs: number | null
-  /** False when it isn't known when the case was approved, delivered or rejected. */
+  /** False when it isn't known when the case was approved or delivered. */
   dated: boolean
   /** Admins can write in a closed chat too. */
   canSend: boolean
@@ -48,17 +46,16 @@ export interface ChatState {
 }
 
 function closeReason({ status, serviceType }: { status: string; serviceType?: string | null }): ChatCloseReason | null {
-  if (status === 'client_reject') return 'rejected'
   if (isMilled(serviceType)) return status === 'delivered' ? 'delivered' : null
   return status === 'approved' || status === 'delivered' ? 'approved' : null
 }
 
-/** `sinceMs`: time since the approval, delivery or rejection by the database clock, null when unknown. */
+/** `sinceMs`: time since the approval or delivery by the database clock, null when unknown. */
 export function chatState(c: { status: string; serviceType?: string | null }, sinceMs: number | null, role: string): ChatState {
   const reason = closeReason(c)
   const forLab = role === 'client' || role === 'subuser'
   if (!reason) return { closed: false, reason, closesInMs: null, dated: false, canSend: true, forLab }
-  const limit = reason === 'rejected' ? CHAT_CLOSE_AFTER_REJECTION_MS : CHAT_CLOSE_AFTER_COMPLETION_MS
+  const limit = CHAT_CLOSE_AFTER_COMPLETION_MS
   // The case is finished: without a date the chat counts as closed
   const left = sinceMs === null ? 0 : limit - sinceMs
   const closed = left <= 0
@@ -71,7 +68,7 @@ export const chatWriteLeftMs = (state: ChatState, role: string) =>
 
 /** Why someone who can't write in the chat any more can't. */
 export function chatClosedText(state: Pick<ChatState, 'reason' | 'dated' | 'forLab'>): string {
-  const hours = (state.reason === 'rejected' ? CHAT_CLOSE_AFTER_REJECTION_MS : CHAT_CLOSE_AFTER_COMPLETION_MS) / HOUR_MS
+  const hours = CHAT_CLOSE_AFTER_COMPLETION_MS / HOUR_MS
   return `Chat is closed because this case was ${state.reason}${state.dated ? ` more than ${hours} hours ago` : ''}.${
     state.forLab ? ' For help with this case, please contact Support.' : ''}`
 }

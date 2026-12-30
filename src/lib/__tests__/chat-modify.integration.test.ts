@@ -271,8 +271,7 @@ describe.runIf(enabled)('case chat edit / delete (database)', async () => {
     afterEach(() => db.update(cases).set({ status: 'in_progress', serviceType: 'design_only', deliveredTime: null, deliveredAt: null, rejectedAt: null } as never).where(eq(cases.id, caseId)))
 
     for (const [status, hours, serviceType] of [
-      ['approved', 24, 'design_only'], ['client_reject', 48, 'design_only'],
-      ['delivered', 24, 'design_milling'], ['delivered', 24, 'milling_only'], ['client_reject', 48, 'design_milling'],
+      ['approved', 24, 'design_only'], ['delivered', 24, 'design_milling'], ['delivered', 24, 'milling_only'],
     ] as const) {
       it(`${serviceType} ${status}: open for ${hours} hours, then read-only for everyone but admins`, async () => {
         const mine = { lab: await send('lab', 'a'), designer: await send('designer', 'b'), admin: await send('admin', 'c') }
@@ -312,7 +311,7 @@ describe.runIf(enabled)('case chat edit / delete (database)', async () => {
     it('a milled case stays open while it is made and shipped', async () => {
       const mine = await send('lab', 'about the shade')
       for (const serviceType of ['design_milling', 'milling_only']) {
-        for (const status of ['approved', 'ready_for_milling', 'milling_in_progress', 'milling_qc', 'packaging', 'dispatched']) {
+        for (const status of ['approved', 'ready_for_milling', 'milling_in_progress', 'milling_qc', 'packaging', 'dispatched', 'client_reject']) {
           await finish(status, 99 * 60, serviceType)
           expect(await state('lab'), status).toMatchObject({ closed: false, canSend: true, reason: null })
           expect((await trySend('designer')).status, status).toBe(200)
@@ -321,9 +320,10 @@ describe.runIf(enabled)('case chat edit / delete (database)', async () => {
       }
     })
 
-    it('stays open on hold and after cancelling', async () => {
-      for (const status of ['on_hold', 'cancelled']) {
-        await finish(status, null)
+    it('stays open on hold, after cancelling and long after a rejection', async () => {
+      for (const status of ['on_hold', 'cancelled', 'client_reject']) {
+        await finish(status, status === 'client_reject' ? 90 * 24 * 60 : null)
+        expect(await state('lab'), status).toMatchObject({ closed: false, canSend: true, reason: null })
         for (const key of ['lab', 'designer', 'admin']) expect((await trySend(key)).status, `${status} ${key}`).toBe(200)
       }
     })
@@ -337,7 +337,7 @@ describe.runIf(enabled)('case chat edit / delete (database)', async () => {
       await finish('client_reject', 60 * 60)
       const old = await put('admin', { status: 'client_reject', rejectReason: 'again' })
       expect(old.rejectedAt!.getTime()).toBeLessThan(Date.now() - 59 * 3_600_000)
-      expect((await trySend('lab')).status).toBe(409)
+      expect((await trySend('lab')).status).toBe(200)
 
       expect((await put('admin', { status: 'allocated_to_designer' })).rejectedAt).toBeNull()
       expect((await trySend('lab')).status).toBe(200)

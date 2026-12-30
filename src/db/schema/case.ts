@@ -208,9 +208,10 @@ export const cases = pgTable('cases', {
   // Dates
   autoApproved: boolean('auto_approved').default(false).notNull(),
   submittedToClientAt: timestamp('submitted_to_client_at'),
-  // The case chat closes some time after these (chat-rules.ts). Always written by the app with new Date().
-  rejectedAt: timestamp('rejected_at'),
-  deliveredAt: timestamp('delivered_at'), // A milled case reached the lab. deliveredTime below is the lab's approval
+  rejectedAt: timestamp('rejected_at'), // Set while the case is rejected. Written by the app with new Date()
+  // A milled case reached the lab: its chat closes some time later (chat-rules.ts). Written by the app with
+  // new Date(). deliveredTime below is the lab's approval
+  deliveredAt: timestamp('delivered_at'),
 
   startTime: timestamp('start_time'),
   deliveredTime: timestamp('delivered_time'),

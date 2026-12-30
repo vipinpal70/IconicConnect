@@ -7,7 +7,7 @@ import type { Profile } from '@/src/db/schema/profile'
 import { logActivity } from '@/src/lib/activity-log'
 import { canAccessCaseChat, chatNotificationText, resolveCaseChatParticipantIds } from '@/src/lib/chat'
 import {
-  CASE_ACTION_PREFIXES, CHAT_CLOSE_AFTER_COMPLETION_MS, CHAT_CLOSE_AFTER_REJECTION_MS, CHAT_MODIFY_GRACE_MS,
+  CASE_ACTION_PREFIXES, CHAT_CLOSE_AFTER_COMPLETION_MS, CHAT_MODIFY_GRACE_MS,
   CHAT_MODIFY_WINDOW_MS, isCaseActionLine,
 } from '@/src/lib/chat-rules'
 import { NotificationType } from '@/src/lib/notifications/notification-events'
@@ -39,14 +39,13 @@ const withinWindow = sql<boolean>`${chatMessages.createdAt} > clock_timestamp() 
 const hasAttachment = sql<boolean>`(${chatMessages.fileUrl} is not null)`
 // chatState() in SQL: no date counts as closed, and admins can always write. These dates are written by the
 // app, in UTC, unlike created_at
-const recent = (column: 'delivered_time' | 'delivered_at' | 'rejected_at', ms: number) =>
-  sql`coalesce(c.${sql.raw(column)} > (clock_timestamp() at time zone 'UTC') - make_interval(secs => ${ms / 1000}::int), false)`
+const recent = (column: 'delivered_time' | 'delivered_at') =>
+  sql`coalesce(c.${sql.raw(column)} > (clock_timestamp() at time zone 'UTC') - make_interval(secs => ${CHAT_CLOSE_AFTER_COMPLETION_MS / 1000}::int), false)`
 const chatOpen = (profile: Pick<Profile, 'role'>) => profile.role === 'admin'
   ? sql<boolean>`true`
   : sql<boolean>`exists (select 1 from cases c where c.id = chat_messages.case_id and case
-      when c.status = 'client_reject' then ${recent('rejected_at', CHAT_CLOSE_AFTER_REJECTION_MS)}
-      when c.service_type <> 'design_only' then c.status <> 'delivered' or ${recent('delivered_at', CHAT_CLOSE_AFTER_COMPLETION_MS)}
-      when c.status in ('approved', 'delivered') then ${recent('delivered_time', CHAT_CLOSE_AFTER_COMPLETION_MS)}
+      when c.service_type <> 'design_only' then c.status <> 'delivered' or ${recent('delivered_at')}
+      when c.status in ('approved', 'delivered') then ${recent('delivered_time')}
       else true end)`
 
 function modifiable(caseId: string, messageId: string, sender: Pick<Profile, 'id' | 'role'>): SQL {

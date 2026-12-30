@@ -197,7 +197,7 @@ export function CaseChat({ caseId, clientId, className, heightClass = "h-[500px]
     const offs = [
       onLiveEvent((type, data) => {
         if (type === "chat" && data.caseId === caseId) changed()
-        // Approving, rejecting or re-allocating the case decides when its chat closes
+        // Approving or delivering the case decides when its chat closes
         if (type === "case" && (!Array.isArray(data.ids) || data.ids.includes(caseId))) changed()
       }),
       // Events may have been missed while the connection was down
@@ -622,7 +622,7 @@ export function CaseChat({ caseId, clientId, className, heightClass = "h-[500px]
             ? chatClosedText(chat)
             : chat.closed
               ? "Chat is closed for the lab and staff. They will see your message but can't reply here."
-              : chat.closesAt !== null && `This case ${chat.reason === "approved" ? "is approved" : `was ${chat.reason}`}. Chat closes on ${formatClosing(chat.closesAt)}.`}
+              : chat.closesAt !== null && `This case ${chat.reason === "approved" ? "is approved" : "was delivered"}. Chat closes on ${formatClosing(chat.closesAt)}.`}
         </p>
       )}
 

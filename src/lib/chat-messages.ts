@@ -68,7 +68,6 @@ export async function openChat(caseId: string, userId: string) {
       // By the database clock, like the edit window. Null when the date isn't known. Unlike created_at, these
       // dates are written by the app, in UTC
       closingSinceMs: sql<number | null>`extract(epoch from (clock_timestamp() at time zone 'UTC') - case
-        when ${cases.status} = 'client_reject' then ${cases.rejectedAt}
         when ${cases.serviceType} <> 'design_only' then ${cases.deliveredAt}
         else ${cases.deliveredTime} end) * 1000`.mapWith(Number),
       // Taken before the messages are read, so nothing committed meanwhile is skipped
