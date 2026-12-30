@@ -64,7 +64,7 @@ export async function PATCH(
 
       const [caseRecord] = await tx
         .update(cases)
-        // The delivery time starts the 24 hours after which the case chat closes
+        // When the milled case reached the lab, as a record
         .set({ status, updatedAt: new Date(), ...(status === 'delivered' ? { deliveredAt: new Date() } : {}) })
         .where(eq(cases.id, id))
         .returning()
